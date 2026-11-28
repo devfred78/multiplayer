@@ -765,6 +765,7 @@ It has the following attributes:
 | Name | Type | Description | Editable | Implementation details |
 |------------|------|---------------------------------|------------|----------------------------|
 | `ID` | str | Unique identifier of the factory | No | Automatically initialized with the value of `uuid.uuid4()`. |
+| `template_id` | str\|`None` | ID of the `GameFactoryTemplate` the factory was built from. The template may have been modified or deleted since then: the factory, being a copy, is not affected. | No | Automatically initialized with the `ID` of the template provided at instantiation. `None` for a factory restored from a representation that does not provide it (save produced before the introduction of this attribute). |
 | `options` | list[tuple[str,str]] | List of the IDs and names of the factory's options, as (ID, name) tuples | No | A new list is created each time this attribute is read; modifying it has no impact on the options contained in the factory. |
 
 The `GameFactory` class has the following methods:
@@ -807,13 +808,14 @@ The `GameFactory` class has the following methods:
     | Key | Value |
     |-----|--------|
     | `factory_id` | The ID of the factory. |
+    | `template_id` | The ID of the template the factory was built from (attribute `template_id`), or `None`. |
     | `options` | The list of the options of the factory, in their order of definition, each in the form returned by the `to_dict` method of the `OptionEntry` class. |
 
 - `from_dict` (class method): recreates a factory from a dictionary representation, in the format returned by the `to_dict` method, without going through a model. This method is reserved for restoring a saved group: outside this case, a factory must be created by the `create_game_factory` method of the `GameGroup` class.
   - Parameters:
-    - `data` (dict): the representation of the factory. Mandatory.
+    - `data` (dict): the representation of the factory. The `template_id` key is optional (`template_id` attribute set to `None` if absent). Mandatory.
     - `group_id` (str): the ID of the group the factory is associated with. Mandatory.
-  - Implementation details: the factory and its options keep the IDs and frozen keys provided. Each option is rebuilt by the `from_dict` method of the `OptionEntry` class. The provided dictionary is not modified.
+  - Implementation details: the factory and its options keep the IDs, the template ID and the frozen keys provided. A `template_id` that is neither a string nor `None` raises `TypeError`. Each option is rebuilt by the `from_dict` method of the `OptionEntry` class. The provided dictionary is not modified.
   - Exceptions raised:
     - `TypeError` or `ValueError`: if the data is malformed, or in the same cases as the `from_dict` method of the `OptionEntry` class.
     - `OptionAlreadyExistsError`: if two options of the list share the same ID or the same frozen key.
@@ -1261,7 +1263,7 @@ This representation is identical to the one used in network exchanges (see the [
 - the template from which the factory was created: since the options of the factory are independent copies of those of the template, the factory is self-sufficient, and its restoration does not depend on the presence of the template in the save;
 - the excluded values of the options, which are never stored but computed from the players of the game: they are therefore automatically consistent after restoration, as long as the players of the game are restored.
 
-**`GameFactory` objects**: they are never saved on their own, but only within the `GameGroup` object they are associated with, in the `game_factory` element of the group. This element is `null` (JSON) or `NULL` (SQLite) when the group does not have a factory. Otherwise, the factory is serialized with its ID and the ordered list of its options (with, for each one, the elements described above), in the form returned by the `to_dict` method of the `GameFactory` class, and restored by its `from_dict` method. The following elements are not saved:
+**`GameFactory` objects**: they are never saved on their own, but only within the `GameGroup` object they are associated with, in the `game_factory` element of the group. This element is `null` (JSON) or `NULL` (SQLite) when the group does not have a factory. Otherwise, the factory is serialized with its ID, the ID of the template it was built from, and the ordered list of its options (with, for each one, the elements described above), in the form returned by the `to_dict` method of the `GameFactory` class, and restored by its `from_dict` method. The following elements are not saved:
 - the ID of the associated group, which is that of the group in which the factory is saved;
 - the template from which the factory was created: since the options of the factory are independent copies of those of the template, the factory is self-sufficient, and its restoration does not depend on the presence of the template in the save;
 - the excluded values of the options, which are never stored but computed from the games of the group: they are therefore automatically consistent after restoration, as long as the games of the group are restored.

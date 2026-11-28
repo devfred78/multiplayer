@@ -120,7 +120,7 @@ again when the game carrying it is removed. The `%%GROUPNAME%%` runtime constant
 evaluated from the name of the group; `%%GAMENAME%%` evaluates to an empty string. The
 factory keeps no value being entered: each creation is independent.
 
-**Attributes & Properties:** `ID`, `group_id`, `options` (new list of `(ID, name)` tuples).
+**Attributes & Properties:** `ID`, `group_id`, `template_id` (ID of the template the factory was built from, possibly modified or deleted since; `None` for a factory restored without it), `options` (new list of `(ID, name)` tuples).
 
 **Methods:**
 
@@ -128,7 +128,7 @@ factory keeps no value being entered: each creation is independent.
 |--------|-------------|------------|--------|
 | `get_option` | Returns `{"entry", "exclusions", "proposed_value"}` for an option. | `option_id (str)`, `context (dict[str, str]\|None)` | `KeyError`, `GroupNotFoundError` |
 | `create_game` | Creates a `Game` from the chosen values (absent options take their proposed value). The game is not added to the group. | `values (dict\|None)`, `context (dict[str, str]\|None)` | `InvalidOptionValueError`, `OptionValueAlreadyGivenError`, `LackingOptionError`, `GroupNotFoundError`, `PlayerFactoryTemplateNotFoundError` |
-| `to_dict` / `from_dict` | Dictionary representation (`factory_id`, `options`); `from_dict` is reserved for restoration. | - / `data (dict)`, `group_id (str)` | `TypeError`, `ValueError`, `OptionAlreadyExistsError` |
+| `to_dict` / `from_dict` | Dictionary representation (`factory_id`, `template_id`, `options`); `from_dict` is reserved for restoration. | - / `data (dict)`, `group_id (str)` | `TypeError`, `ValueError`, `OptionAlreadyExistsError` |
 
 ---
 

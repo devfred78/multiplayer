@@ -765,6 +765,7 @@ Elle présente les attributs suivants:
 | Nom        | Type | Description                     | Modifiable | Précision d'implémentation |
 |------------|------|---------------------------------|------------|----------------------------|
 | `ID`       | str  | Identifiant unique de la factory| Non        | S'initialise automatiquement avec la valeur de `uuid.uuid4()`.                          |
+| `template_id` | str\|`None` | ID du modèle `GameFactoryTemplate` à partir duquel la factory a été construite. Le modèle a pu être modifié ou supprimé depuis : la factory, qui en est une copie, n'en est pas affectée. | Non | S'initialise automatiquement avec l'`ID` du modèle fourni à l'instanciation. `None` pour une factory restaurée à partir d'une représentation qui ne le fournit pas (sauvegarde antérieure à l'introduction de cet attribut). |
 | `options`    | list[tuple[str,str]] | Liste des ID et noms des options de la factory, sous forme de tuples (ID, nom)  | Non        | Une nouvelle liste est créée à chaque demande de lecture de cet attribut, dont une éventuelle modification n'a aucun impact sur les options contenues dans la factory.                              |
 
 La classe `GameFactory` présente les méthodes suivantes:
@@ -807,13 +808,14 @@ La classe `GameFactory` présente les méthodes suivantes:
     | Clé | Valeur |
     |-----|--------|
     | `factory_id` | L'ID de la factory. |
+    | `template_id` | L'ID du modèle à partir duquel la factory a été construite (attribut `template_id`), ou `None`. |
     | `options` | La liste des options de la factory, dans leur ordre de définition, chacune sous la forme retournée par la méthode `to_dict` de la classe `OptionEntry`. |
 
 - `from_dict` (méthode de classe): recrée une factory à partir d'une représentation sous forme de dictionnaire, au format retourné par la méthode `to_dict`, sans passer par un modèle. Cette méthode est réservée à la restauration d'un groupe sauvegardé : en dehors de ce cas, une factory doit être créée par la méthode `create_game_factory` de la classe `GameGroup`.
   - Paramètres:
-    - `data` (dict): la représentation de la factory. Obligatoire.
+    - `data` (dict): la représentation de la factory. La clé `template_id` est optionnelle (attribut `template_id` à `None` si absente). Obligatoire.
     - `group_id` (str): l'ID du groupe auquel la factory est associée. Obligatoire.
-  - Précision d'implémentation: la factory et ses options conservent les ID et les clés figées fournis. Chaque option est reconstruite par la méthode `from_dict` de la classe `OptionEntry`. Le dictionnaire fourni n'est pas modifié.
+  - Précision d'implémentation: la factory et ses options conservent les ID, l'ID du modèle et les clés figées fournis. Un `template_id` qui n'est ni une chaîne de caractères ni `None` provoque l'exception `TypeError`. Chaque option est reconstruite par la méthode `from_dict` de la classe `OptionEntry`. Le dictionnaire fourni n'est pas modifié.
   - Exceptions émises:
     - `TypeError` ou `ValueError`: si les données sont mal formées, ou dans les mêmes cas que la méthode `from_dict` de la classe `OptionEntry`.
     - `OptionAlreadyExistsError`: si deux options de la liste partagent le même ID ou la même clé figée.
@@ -1264,7 +1266,7 @@ Cette représentation est identique à celle utilisée dans les échanges résea
 - le modèle à partir duquel la factory a été créée : les options de la factory étant des copies indépendantes de celles du modèle, la factory se suffit à elle-même, et sa restauration ne dépend pas de la présence du modèle dans la sauvegarde ;
 - les valeurs exclues des options, qui ne sont jamais stockées mais calculées à partir des joueurs de la partie : elles sont donc automatiquement cohérentes après restauration, dès lors que les joueurs de la partie sont restaurés.
 
-**Objets `GameFactory`**: ils ne sont jamais sauvegardés de manière autonome, mais uniquement au sein de l'objet `GameGroup` auquel ils sont associés, dans l'élément `game_factory` du groupe. Cet élément vaut `null` (JSON) ou `NULL` (SQLite) lorsque le groupe ne dispose pas de factory. Sinon, la factory est sérialisée avec son ID et la liste ordonnée de ses options (avec, pour chacune, les éléments décrits ci-dessus), sous la forme retournée par la méthode `to_dict` de la classe `GameFactory`, et restaurée par sa méthode `from_dict`. Les éléments suivants ne sont pas sauvegardés:
+**Objets `GameFactory`**: ils ne sont jamais sauvegardés de manière autonome, mais uniquement au sein de l'objet `GameGroup` auquel ils sont associés, dans l'élément `game_factory` du groupe. Cet élément vaut `null` (JSON) ou `NULL` (SQLite) lorsque le groupe ne dispose pas de factory. Sinon, la factory est sérialisée avec son ID, l'ID du modèle à partir duquel elle a été construite, et la liste ordonnée de ses options (avec, pour chacune, les éléments décrits ci-dessus), sous la forme retournée par la méthode `to_dict` de la classe `GameFactory`, et restaurée par sa méthode `from_dict`. Les éléments suivants ne sont pas sauvegardés:
 - l'ID du groupe associé, qui est celui du groupe dans lequel la factory est sauvegardée ;
 - le modèle à partir duquel la factory a été créée : les options de la factory étant des copies indépendantes de celles du modèle, la factory se suffit à elle-même, et sa restauration ne dépend pas de la présence du modèle dans la sauvegarde ;
 - les valeurs exclues des options, qui ne sont jamais stockées mais calculées à partir des parties du groupe : elles sont donc automatiquement cohérentes après restauration, dès lors que les parties du groupe sont restaurées.

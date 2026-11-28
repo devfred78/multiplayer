@@ -81,6 +81,26 @@ def test_game_factory_creation_exclusions_and_atomicity():
     assert group.game_factory is None
 
 
+def test_game_factory_keeps_template_id():
+    template = _game_template()
+    group = GameGroup("Group")
+    group.create_game_factory(template)
+    factory = group.game_factory
+    assert factory.template_id == template.ID
+    data = factory.to_dict()
+    assert data["template_id"] == template.ID
+
+    restored = type(factory).from_dict(data, group.ID)
+    assert restored.template_id == template.ID
+
+    legacy = dict(data)
+    del legacy["template_id"]
+    assert type(factory).from_dict(legacy, group.ID).template_id is None
+
+    with pytest.raises(TypeError):
+        type(factory).from_dict({**data, "template_id": 42}, group.ID)
+
+
 def test_game_factory_rejects_incompatible_options():
     template = GameFactoryTemplate("Bad")
     with pytest.raises(TypeError):
@@ -209,9 +229,11 @@ def test_group_factory_get_and_game_creation():
     group_id = response["payload"]["group_id"]
     listing = _dispatch(server, admin, "GROUP_LIST")["payload"]["groups"][0]
     assert listing["has_game_factory"] is True
+    assert listing["game_factory_template_id"] == template_id
 
     form = _dispatch(server, admin, "GROUP_FACTORY_GET", {"group_id": group_id})["payload"]
     assert form["success"] is True and form["factory_id"]
+    assert form["template_id"] == template_id
     assert form["options"][0]["attribute"] == "name"
     assert form["options"][0]["unicity"] is True
     assert form["options"][0]["exclusions"] == []
@@ -254,6 +276,13 @@ def test_group_factory_get_and_game_creation():
     assert unknown["details"]["reason"] == "UNKNOWN_OPTION"
 
     plain_group = _dispatch(server, admin, "GROUP_CREATE", {"name": "Plain"})["payload"]["group_id"]
+    plain_listing = next(
+        group
+        for group in _dispatch(server, admin, "GROUP_LIST")["payload"]["groups"]
+        if group["group_id"] == plain_group
+    )
+    assert plain_listing["has_game_factory"] is False
+    assert plain_listing["game_factory_template_id"] is None
     no_factory = _dispatch(
         server,
         admin,
@@ -372,6 +401,7 @@ def test_game_factory_templates_and_groups_survive_a_save(tmp_path, save_format)
     groups = list(restored.load(GameGroup))
     assert len(templates) == 1 and templates[0].name == "Tournament"
     assert len(groups) == 1 and groups[0].game_factory is not None
+    assert groups[0].game_factory.template_id == template.ID
     assert len(groups[0].games) == 1
 
 

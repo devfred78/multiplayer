@@ -1861,7 +1861,9 @@ class GameFactory:
     def __init__(self, template: GameFactoryTemplate, group_id: str):
         """Initializes a new factory from a template.
 
-        The options of the template are copied and receive new IDs.
+        The options of the template are copied and receive new IDs. The ID of
+        the template is kept, so that the template the factory was built from
+        can be identified later on.
 
         Args:
             template (GameFactoryTemplate): The template to copy.
@@ -1874,6 +1876,7 @@ class GameFactory:
             raise TypeError(f"A GameFactoryTemplate instance is required, got {template!r}.")
         self._id: str = str(uuid.uuid4())
         self._group_id: str = group_id
+        self._template_id: str | None = template.ID
         self._entries: List[OptionEntry] = [
             OptionEntry(
                 entry._option._copy(keep_id=False),
@@ -1895,6 +1898,16 @@ class GameFactory:
     def group_id(self) -> str:
         """The ID of the group the factory is associated with."""
         return self._group_id
+
+    @property
+    def template_id(self) -> str | None:
+        """The ID of the template the factory was built from.
+
+        The template may have been modified or deleted since then. ``None``
+        when the factory was restored from a representation that does not
+        provide it.
+        """
+        return self._template_id
 
     @property
     def options(self) -> List[Tuple[str, str]]:
@@ -2128,6 +2141,7 @@ class GameFactory:
         """Provides a dictionary representation of the factory."""
         return {
             "factory_id": self._id,
+            "template_id": self._template_id,
             "options": [entry.to_dict() for entry in self._entries],
         }
 
@@ -2153,6 +2167,10 @@ class GameFactory:
         if factory_id is not None and not isinstance(factory_id, str):
             raise TypeError(f"factory_id must be a string, got {factory_id!r}.")
         factory._id = factory_id if factory_id is not None else str(uuid.uuid4())
+        template_id = data.get("template_id")
+        if template_id is not None and not isinstance(template_id, str):
+            raise TypeError(f"template_id must be a string, got {template_id!r}.")
+        factory._template_id = template_id
         factory._group_id = group_id
         factory._entries = []
         for item in options:

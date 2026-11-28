@@ -3568,6 +3568,9 @@ class GameServer:
                 "games_count": len(group.games),
                 "requires_password": group.password_required,
                 "has_game_factory": group.game_factory is not None,
+                "game_factory_template_id": (
+                    group.game_factory.template_id if group.game_factory is not None else None
+                ),
             }
             for group in self._groups.values()
         ]
@@ -3836,6 +3839,7 @@ class GameServer:
             "success": True,
             "group_id": group.ID,
             "factory_id": factory.ID,
+            "template_id": factory.template_id,
             "options": options,
             "message": "Game factory retrieved successfully",
         }

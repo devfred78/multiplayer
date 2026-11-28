@@ -2724,7 +2724,7 @@ La création est atomique : si l'une des options est rejetée, aucun modèle n'e
 | `payload.options[].step` | `number` | Non | Incrément (options `RANGE`). Par défaut : `1`. |
 | `payload.options[].choices` | `array` | Non | Choix possibles (options `LIST`). Par défaut : liste vide. |
 | `payload.options[].unicity` | `boolean` | Non | `true` si une valeur ne peut être portée que par un seul objet concerné : un seul joueur de la partie pour un modèle de factory de joueurs, une seule partie du groupe pour un modèle de factory de parties. Par défaut : `false`. |
-| `payload.options[].hide` | `boolean` | Non | `true` si l'option doit être masquée dans le formulaire de création du joueur (factory de joueurs) ou de la partie (factory de parties). Elle est alors utilisée par la logique du jeu, mais n'a pas à être initialisée par l'utilisateur. N'est significatif que pour les cibles `STATIC` et `DYNAMIC`, ignoré sinon. Par défaut : `false`. |
+| `payload.options[].hide` | `boolean` | Non | `true` si l'option doit être masquée dans le formulaire de création du joueur (factory de joueurs) ou de la partie (factory de parties). Elle est alors utilisée par la logique du jeu, mais n'a pas à être initialisée par l'utilisateur. Pour une factory de joueurs, n'est significatif que pour les cibles `STATIC` et `DYNAMIC`, ignoré sinon ; pour une factory de parties, significatif pour toutes les cibles (voir le paragraphe "Représentation d'une option de factory de parties"). Par défaut : `false`. |
 | `payload.options[].target` | `string` | Oui | `ATTRIBUTE`, `STATIC` ou `DYNAMIC`. Pour un modèle de factory de joueurs, la valeur `ATTRIBUTE` n'est acceptée que pour les options de type `TEXT` ou `LIST`, l'attribut `name` du joueur étant une chaîne de caractères : pour une option `CHECK` ou `RANGE`, la requête échoue avec le code `INVALID_OPTION`. Pour un modèle de factory de parties, `ATTRIBUTE` désigne un attribut direct de la partie (`name`, `max_players`, `max_observers`, `min_players`, `turn_based`, `password`, `observer_password`) ou la référence `player_factory_template` ; les types d'option acceptés dépendent de l'attribut (voir le paragraphe "Représentation d'une option de factory de parties"). |
 | `payload.options[].attribute` | `string` | Non | Obligatoire si `target` vaut `ATTRIBUTE`. Pour un modèle de factory de joueurs, seule valeur possible pour l'instant : `"name"`. Pour un modèle de factory de parties : `"name"`, `"max_players"`, `"max_observers"`, `"min_players"`, `"turn_based"`, `"password"`, `"observer_password"` ou `"player_factory_template"`. Ignoré sinon. |
 
@@ -3807,7 +3807,7 @@ Si le groupe est protégé, le mot de passe du groupe est requis (`group_passwor
 
 Une consultation réussie abonne la session aux notifications `GAME_CREATION_FACTORY_UPDATED` de ce groupe (voir la notification correspondante).
 
-Les options dont le champ `hide` vaut `true` ne doivent pas être affichées dans le formulaire de création de la partie : leur valeur proposée est utilisée telle quelle, ce qui permet à la logique du jeu de s'appuyer sur des attributs que l'utilisateur n'a pas à initialiser.
+Les options dont le champ `hide` vaut `true` ne doivent pas être affichées dans le formulaire de création de la partie : leur valeur proposée est utilisée telle quelle, ce qui permet à la logique du jeu de s'appuyer sur des attributs que l'utilisateur n'a pas à initialiser, ou au modèle d'imposer la valeur d'un attribut de la partie (par exemple son caractère tour par tour). Une valeur fournie pour une option cachée dans `game_factory_values` est ignorée.
 
 #### Représentation d'une option de factory de parties
 
@@ -3818,7 +3818,7 @@ Les options d'une factory de parties, comme celles d'un modèle de factory de pa
 | `target` | `string` | Emplacement de la valeur dans l'objet **Partie** : `ATTRIBUTE` (attribut direct de la partie désigné par le champ `attribute`), `STATIC` (dictionnaire `static_state`) ou `DYNAMIC` (dictionnaire `dynamic_state`). |
 | `attribute` | `string`\|`null` | Lorsque `target` vaut `ATTRIBUTE`, nom de l'attribut direct de la partie, ou la référence `"player_factory_template"` (voir le tableau ci-dessous). `null` sinon. |
 | `unicity` | `boolean` | `true` si une valeur ne peut être portée que par une seule partie du groupe. La valeur redevient disponible dès que la partie qui la porte est retirée du groupe. |
-| `hide` | `boolean` | `true` si l'option doit être masquée dans le formulaire de création de la partie. Elle est alors utilisée par la logique du jeu, mais n'a pas à être initialisée par l'utilisateur. N'est significatif que pour les cibles `STATIC` et `DYNAMIC` : pour les options `ATTRIBUTE`, le champ est ignoré. |
+| `hide` | `boolean` | `true` si l'option doit être masquée dans le formulaire de création de la partie. Elle prend alors toujours sa valeur proposée (sa valeur par défaut, ou la première valeur disponible) : une valeur fournie pour elle dans `game_factory_values` est ignorée, de sorte que le créateur de la partie ne peut pas la modifier. Significatif pour toutes les cibles, y compris `ATTRIBUTE` : une option cachée associée à l'attribut `turn_based` impose par exemple le caractère tour par tour de toutes les parties du groupe. |
 
 Les attributs directs de la partie et les types d'option acceptés sont les suivants :
 

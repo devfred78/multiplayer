@@ -2105,7 +2105,9 @@ class GameFactory:
     ) -> "Game":
         """Creates a game from the values chosen for the options.
 
-        The game is not added to the group and no value is reserved.
+        The game is not added to the group and no value is reserved. A hidden
+        option always takes its proposed value: a value provided for it is
+        ignored, so that the creator of the game cannot change it.
 
         Raises:
             TypeError: If ``values`` is not a dictionary.
@@ -2131,7 +2133,8 @@ class GameFactory:
         for entry in self._entries:
             option_id = entry._option_id
             exclusions = self._exclusions(entry)
-            chosen = values.get(option_id)
+            # The value of a hidden option is imposed by the template.
+            chosen = None if entry.hide else values.get(option_id)
             if chosen is None:
                 proposed = self._proposed_value(entry, context, exclusions)
                 if proposed is None:

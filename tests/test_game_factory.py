@@ -102,6 +102,26 @@ def test_game_factory_keeps_template_id():
         type(factory).from_dict({**data, "template_id": 42}, group.ID)
 
 
+def test_a_hidden_option_imposes_its_value_on_the_games():
+    template = GameFactoryTemplate("Imposed")
+    template.add_option(
+        Option("Turns", OptionType.CHECK, default=True), "turn_based", hide=True
+    )
+    template.add_option(
+        Option("Seats", OptionType.RANGE, min_value=2, max_value=4, default=2),
+        "max_players",
+        hide=True,
+    )
+    group = GameGroup("Group")
+    group.create_game_factory(template)
+    turns_id, seats_id = (option_id for option_id, _ in group.game_factory.options)
+
+    game = group.create_and_add_game({turns_id: False, seats_id: 4})
+
+    assert game.turn_based is True
+    assert game._max_players == 2
+
+
 def test_game_factory_rejects_incompatible_options():
     template = GameFactoryTemplate("Bad")
     with pytest.raises(TypeError):

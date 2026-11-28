@@ -2621,7 +2621,7 @@ The creation is atomic: if one of the options is rejected, no template is create
 | `payload.options[].step` | `number` | No | Increment (`RANGE` options). Default: `1`. |
 | `payload.options[].choices` | `array` | No | Possible choices (`LIST` options). Default: empty list. |
 | `payload.options[].unicity` | `boolean` | No | `true` if a value can only be carried by a single relevant object: a single player of the game for a player factory template, a single game of the group for a game factory template. Default: `false`. |
-| `payload.options[].hide` | `boolean` | No | `true` if the option must be hidden in the player creation form (player factory) or the game creation form (game factory). It is then used by the game logic but does not have to be initialized by the user. Only meaningful for `STATIC` and `DYNAMIC` targets, ignored otherwise. Default: `false`. |
+| `payload.options[].hide` | `boolean` | No | `true` if the option must be hidden in the player creation form (player factory) or the game creation form (game factory). It is then used by the game logic but does not have to be initialized by the user. For a player factory, only meaningful for `STATIC` and `DYNAMIC` targets, ignored otherwise; for a game factory, meaningful for every target (see the "Game factory option representation" paragraph). Default: `false`. |
 | `payload.options[].target` | `string` | Yes | `ATTRIBUTE`, `STATIC` or `DYNAMIC`. For a player factory template, the value `ATTRIBUTE` is only accepted for options of type `TEXT` or `LIST`, since the `name` attribute of the player is a character string: for a `CHECK` or `RANGE` option, the request fails with the `INVALID_OPTION` code. For a game factory template, `ATTRIBUTE` designates a direct attribute of the game (`name`, `max_players`, `max_observers`, `min_players`, `turn_based`, `password`, `observer_password`) or the `player_factory_template` reference; the accepted option types depend on the attribute (see the "Game factory option representation" paragraph). |
 | `payload.options[].attribute` | `string` | No | Mandatory if `target` is `ATTRIBUTE`. For a player factory template, the only possible value for now is `"name"`. For a game factory template: `"name"`, `"max_players"`, `"max_observers"`, `"min_players"`, `"turn_based"`, `"password"`, `"observer_password"` or `"player_factory_template"`. Ignored otherwise. |
 
@@ -3647,7 +3647,7 @@ If the group is protected, the group password is required (`group_password`), un
 
 A successful consultation subscribes the session to the `GAME_CREATION_FACTORY_UPDATED` notifications of this group (see the corresponding notification).
 
-Options whose `hide` field is `true` must not be displayed in the game creation form: their proposed value is used as is, which allows the game logic to rely on attributes that the user does not have to initialize.
+Options whose `hide` field is `true` must not be displayed in the game creation form: their proposed value is used as is, which allows the game logic to rely on attributes that the user does not have to initialize, or the template to impose the value of an attribute of the game (for example its turn-based character). A value provided for a hidden option in `game_factory_values` is ignored.
 
 #### Game factory option representation
 
@@ -3658,7 +3658,7 @@ The options of a game factory, like those of a game factory template, are repres
 | `target` | `string` | Location of the value in the **Game** object: `ATTRIBUTE` (direct attribute of the game designated by the `attribute` field), `STATIC` (`static_state` dictionary) or `DYNAMIC` (`dynamic_state` dictionary). |
 | `attribute` | `string`\|`null` | When `target` is `ATTRIBUTE`, name of the direct attribute of the game, or the `"player_factory_template"` reference (see the table below). `null` otherwise. |
 | `unicity` | `boolean` | `true` if a value can only be carried by a single game of the group. The value becomes available again as soon as the game carrying it is removed from the group. |
-| `hide` | `boolean` | `true` if the option must be hidden in the game creation form. It is then used by the game logic, but does not have to be initialized by the user. Only meaningful for the `STATIC` and `DYNAMIC` targets: for `ATTRIBUTE` options, the field is ignored. |
+| `hide` | `boolean` | `true` if the option must be hidden in the game creation form. It then always takes its proposed value (its default value, or the first available value): a value provided for it in `game_factory_values` is ignored, so that the creator of the game cannot change it. Meaningful for every target, `ATTRIBUTE` included: a hidden option associated with the `turn_based` attribute, for example, imposes the turn-based character of every game of the group. |
 
 The direct attributes of the game and the accepted option types are as follows:
 

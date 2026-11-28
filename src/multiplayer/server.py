@@ -47,6 +47,7 @@ from .exceptions import (
     OptionValueAlreadyGivenError,
     PasswordError,
     PlayerFactoryNotDefinedError,
+    PlayerFactoryTemplateNotFoundError,
     PlayerNotFoundInGameError,
     UserAlreadyExistsError,
 )
@@ -2254,6 +2255,14 @@ class GameServer:
                     group._add_game_unlocked(game)
             except OptionError as exc:
                 return "GAME_CREATE_RESPONSE", self._option_error_payload(exc)
+            except PlayerFactoryTemplateNotFoundError:
+                # The form chose a player creation template the server does
+                # not hold (deleted since, or a typed identifier).
+                return "GAME_CREATE_RESPONSE", {
+                    "success": False,
+                    "error_code": "FACTORY_TEMPLATE_NOT_FOUND",
+                    "message": "Player factory template not found.",
+                }
             except GameFactoryNotDefinedError:
                 return "GAME_CREATE_RESPONSE", {
                     "success": False,
@@ -3241,8 +3250,6 @@ class GameServer:
             if factory_type == "game_factory"
             else PlayerFactoryTemplate(name)
         )
-        if template_id is not None:
-            template._id = template_id
         for index, definition in enumerate(options):
             if not isinstance(definition, dict):
                 return None, {
@@ -3275,6 +3282,10 @@ class GameServer:
                     "details": {"option_index": index, "reason": str(exc)},
                     "message": f"Option at index {index} already exists.",
                 }
+        # The ID is only given, and registered, once every option is accepted,
+        # so that a refused update never hides the template it should replace.
+        if template_id is not None:
+            template._restore_id(template_id)
         return template, None
 
     def _handle_factory_template_list(

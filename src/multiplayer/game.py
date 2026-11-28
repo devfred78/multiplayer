@@ -1129,6 +1129,22 @@ class PlayerFactoryTemplate:
         """
         return cls._registry.get(template_id)
 
+    def _restore_id(self, template_id: str) -> None:
+        """Gives the template a restored ID, and registers it under that ID.
+
+        The template was registered under a generated ID at instantiation:
+        that entry is replaced, so that :meth:`get_by_id` finds the template
+        from its restored ID.
+
+        Args:
+            template_id (str): The ID to restore.
+        """
+        registry = self.__class__._registry
+        if registry.get(self._id) is self:
+            del registry[self._id]
+        self._id = template_id
+        registry[template_id] = self
+
     @classmethod
     def _resolve(cls, template: "PlayerFactoryTemplate | str") -> "PlayerFactoryTemplate":
         """Resolves a template given as an object or as an ID.
@@ -1298,9 +1314,12 @@ class PlayerFactoryTemplate:
         if template_id is not None:
             if not isinstance(template_id, str):
                 raise TypeError(f"template_id must be a string, got {template_id!r}.")
-            template._id = template_id
         for item in options:
             template._add_entry(OptionEntry.from_dict(item))
+        # The restored ID is only registered once every option is accepted, so
+        # that a rejected representation never hides a template of the same ID.
+        if template_id is not None:
+            template._restore_id(template_id)
         return template
 
 
@@ -1844,9 +1863,12 @@ class GameFactoryTemplate(PlayerFactoryTemplate):
         if template_id is not None:
             if not isinstance(template_id, str):
                 raise TypeError(f"template_id must be a string, got {template_id!r}.")
-            template._id = template_id
         for item in options:
             template._add_entry(OptionEntry.from_dict(item, is_game=True))
+        # The restored ID is only registered once every option is accepted, so
+        # that a rejected representation never hides a template of the same ID.
+        if template_id is not None:
+            template._restore_id(template_id)
         return template
 
 

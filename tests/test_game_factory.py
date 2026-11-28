@@ -5,6 +5,7 @@ from multiplayer import OptionType, ParameterFamily, SaveFormat
 from multiplayer.exceptions import (
     GroupHasGamesError,
     MultiplayerError,
+    OptionAlreadyExistsError,
     OptionValueAlreadyGivenError,
     PlayerFactoryTemplateNotFoundError,
     UnsupportedFeatureError,
@@ -141,6 +142,30 @@ def test_game_factory_player_factory_template_option():
         group2 = GameGroup("Group 2")
         group2.create_game_factory(template2)
         group2.create_and_add_game()
+
+
+@pytest.mark.parametrize("template_class", [PlayerFactoryTemplate, GameFactoryTemplate])
+def test_a_restored_template_is_found_from_its_id(template_class):
+    original = template_class("Model")
+    data = original.to_dict()
+    data["template_id"] = "restored-template-id"
+
+    restored = template_class.from_dict(data)
+
+    assert restored.ID == "restored-template-id"
+    assert template_class.get_by_id("restored-template-id") is restored
+
+
+def test_a_rejected_representation_does_not_hide_an_existing_template():
+    existing = PlayerFactoryTemplate.from_dict({"name": "Kept", "template_id": "kept-id"})
+    source = PlayerFactoryTemplate("Source")
+    source.add_option(Option("Color", OptionType.TEXT), ParameterFamily.STATIC)
+    entry = source.to_dict()["options"][0]
+    with pytest.raises(OptionAlreadyExistsError):
+        PlayerFactoryTemplate.from_dict(
+            {"name": "Broken", "template_id": "kept-id", "options": [entry, entry]}
+        )
+    assert PlayerFactoryTemplate.get_by_id("kept-id") is existing
 
 
 # --------------------------------------------------------------------------- #
@@ -293,6 +318,85 @@ def test_group_factory_get_and_game_creation():
     assert _dispatch(server, admin, "GROUP_FACTORY_GET", {"group_id": plain_group})["payload"][
         "error_code"
     ] == "NO_GAME_FACTORY"
+
+
+def _player_template_choice_group(server, admin, player_template_id):
+    """Creates a group whose games choose their player creation template."""
+    game_template = _dispatch(
+        server,
+        admin,
+        "FACTORY_TEMPLATE_CREATE",
+        {
+            "name": "With players",
+            "factory_type": "game_factory",
+            "options": [
+                {
+                    "type": "LIST",
+                    "name": "Rules",
+                    "choices": [player_template_id],
+                    "target": "ATTRIBUTE",
+                    "attribute": "player_factory_template",
+                }
+            ],
+        },
+    )["payload"]
+    assert game_template["success"] is True
+    return _dispatch(
+        server,
+        admin,
+        "GROUP_CREATE",
+        {"name": "G", "game_factory_template_id": game_template["template_id"]},
+    )["payload"]["group_id"]
+
+
+def test_a_game_uses_a_player_template_updated_since_its_creation():
+    server = GameServer()
+    admin, _ = _make_session(server, AccessLevel.ADMIN)
+    player_template_id = _dispatch(
+        server,
+        admin,
+        "FACTORY_TEMPLATE_CREATE",
+        {"name": "Players", "options": []},
+    )["payload"]["template_id"]
+    updated = _dispatch(
+        server,
+        admin,
+        "FACTORY_TEMPLATE_UPDATE",
+        {
+            "template_id": player_template_id,
+            "options": [{"type": "TEXT", "name": "Nickname", "target": "STATIC"}],
+        },
+    )["payload"]
+    assert updated["success"] is True
+    group_id = _player_template_choice_group(server, admin, player_template_id)
+
+    created = _dispatch(
+        server,
+        admin,
+        "GAME_CREATE",
+        {"name": "x", "group_id": group_id, "game_factory_values": {}},
+    )["payload"]
+
+    assert created["success"] is True
+    game = server._games[created["game_id"]]
+    assert game.player_factory_template_id == player_template_id
+    assert [name for _, name in game.player_factory.options] == ["Nickname"]
+
+
+def test_an_unknown_player_template_is_reported_by_the_game_creation():
+    server = GameServer()
+    admin, _ = _make_session(server, AccessLevel.ADMIN)
+    group_id = _player_template_choice_group(server, admin, "unknown-template")
+
+    created = _dispatch(
+        server,
+        admin,
+        "GAME_CREATE",
+        {"name": "x", "group_id": group_id, "game_factory_values": {}},
+    )["payload"]
+
+    assert created["success"] is False
+    assert created["error_code"] == "FACTORY_TEMPLATE_NOT_FOUND"
 
 
 def test_group_factory_notifications_and_set():

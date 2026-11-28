@@ -1,4 +1,4 @@
-# Multiplayer Library V2
+# Multiplayer Library
 
 A Python library for managing multiplayer game sessions, users, and groups.
 
@@ -24,7 +24,7 @@ pip install multiplayer
 Alternatively, you can install it by downloading the `.whl` file from the [Releases](https://github.com/devfred78/multiplayer/releases) section of the GitHub repository:
 
 ```bash
-pip install multiplayer-2.0.0-py3-none-any.whl
+pip install multiplayer-3.0.0-py3-none-any.whl
 ```
 
 ## Quick Start

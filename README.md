@@ -194,7 +194,13 @@ For more detailed information, please refer to:
 - [REFERENCE.md](public-doc/REFERENCE.md): Full API reference.
 - [SPECIFICATIONS.md](public-doc/SPECIFICATIONS.md): Detailed design of the library classes.
 - [PROTOCOLE.md](public-doc/PROTOCOLE.md): Client-server protocol, including the `game_factory` feature.
-- [INSTALL_DOCKER_CONTAINER_SYNOLOGY_DSM71.md](INSTALL_DOCKER_CONTAINER_SYNOLOGY_DSM71.md): Install the Docker image on Synology DSM 7.1, including data and TLS certificate volume mappings.
+
+### Deployment guides (English)
+
+- [Synology DSM 7.1 (Docker package)](public-doc/docker-synology-dsm7.1.md): install and commission the server with the Docker package, including data and TLS certificate volume mappings.
+- [Synology DSM 7.2 (Container Manager)](public-doc/docker-synology-dsm7.2.md): install and commission the server with Container Manager and Docker Compose projects.
+- [Debian Linux](public-doc/multiplayer-server-debian.md): native installation with Python, a virtual environment, systemd and ufw.
+- [Windows](public-doc/multiplayer-server-windows.md): native installation with Python, a virtual environment, NSSM and Windows Firewall.
 
 ## Development
 

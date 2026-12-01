@@ -1,4 +1,4 @@
-**English** | [Español](translation/CONTRIBUTING.es.md) | [Français](translation/CONTRIBUTING.fr.md)
+**English**
 
 # How to Contribute to Multiplayer
 
@@ -58,7 +58,7 @@ Ready to contribute code? Here’s how to set up `multiplayer` for local develop
     pytest
     ```
 3.  Add new tests for your feature if applicable.
-4.  Update the documentation (`README.md`, `REFERENCE.md`, etc.) if you've changed the API or added new features.
+4.  Update the documentation (`README.md`, `public-doc/REFERENCE.md`, etc.) if you've changed the API or added new features.
 5.  Commit your changes with a clear and descriptive commit message.
 6.  Push your branch to your fork on GitHub:
     ```sh

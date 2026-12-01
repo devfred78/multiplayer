@@ -1,4 +1,4 @@
-**English** | [Español](translation/CODE_OF_CONDUCT.es.md) | [Français](translation/CODE_OF_CONDUCT.fr.md)
+**English**
 
 # Contributor Covenant Code of Conduct
 

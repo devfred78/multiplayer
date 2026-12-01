@@ -37,6 +37,6 @@ dev = [
 ]
 
 [tool.mypy]
-exclude = '^private-doc/'
+exclude = '^[^/]*-doc/'
 ignore_missing_imports = true
 disable_error_code = ["arg-type", "assignment", "misc", "operator", "union-attr"]

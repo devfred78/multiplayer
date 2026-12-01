@@ -6,8 +6,7 @@ server (outside of any Docker container).
 
 > This guide is the equivalent of the Synology guides
 > (`docker-synology-dsm7.1.md` and `docker-synology-dsm7.2.md`) for a native
-> installation. The French version is in
-> `private-doc/multiplayer-server-debian.md`.
+> installation.
 
 ---
 

@@ -2,6 +2,21 @@
 
 A Python library for managing multiplayer game sessions, users, and groups.
 
+## Overview
+
+`multiplayer` is a Python framework for building multiplayer games. It provides the building blocks needed to create players, user accounts, game sessions and groups, either inside a single process or across a network. The library is game-agnostic: it handles the "game environment" (who plays, who observes, which permissions apply, how state is saved and exchanged) while you implement the rules of your own game on top of it.
+
+The library is organised in two complementary layers:
+
+- **Local game model** (`multiplayer.game`, `multiplayer.save`, `multiplayer.utils`): players with static and dynamic attributes, users and role-based permissions, turn-based or simultaneous games, game groups and factories, JSON/SQLite persistence, and name suggestion helpers.
+- **Client–server networking** (`multiplayer.client`, `multiplayer.server`): a TCP server with optional TLS 1.3 encryption and automatic discovery on the local network, and a client that sends requests and receives real-time notifications. Messages are serialized with MessagePack.
+
+A typical setup has a host running `GameServer` (locally, on a NAS or on the Internet) and one or more clients connecting with `GameClient` to create accounts, create or join games, and exchange game events. The same classes can also be used directly, without any server, for local or hot-seat games.
+
+The companion **[multiplayer-frontend](https://github.com/devfred78/multiplayer-frontend)** project provides the front-end counterpart to this library.
+
+Source code and releases are available on [GitHub](https://github.com/devfred78/multiplayer).
+
 ## Features
 
 - **Player Management**: Create players with static and dynamic attributes.
@@ -188,6 +203,17 @@ finally:
 For a command-line server, run `uv run python scripts/run_server.py --help`.
 Press `CTRL+C` to stop it cleanly.
 
+## Project structure
+
+| Module | Responsibility |
+| --- | --- |
+| `multiplayer.game` | Players, users, games, game groups, factories and options |
+| `multiplayer.client` | Client-side connection, requests and notification handlers |
+| `multiplayer.server` | TCP/TLS server, discovery, rooms and authentication |
+| `multiplayer.save` | JSON and SQLite persistence (`Save`, `SaveFormat`) |
+| `multiplayer.utils` | Name and attribute suggestion utilities |
+| `multiplayer.exceptions` | Library-specific exceptions |
+
 ## Documentation
 
 For more detailed information, please refer to:
@@ -214,6 +240,21 @@ uv sync
 uv run python scripts/check_project.py
 uv run pytest
 ```
+
+## Credits
+
+This project builds on the work of several open-source projects. Thanks to their authors and maintainers:
+
+- **[bcrypt](https://github.com/pyca/bcrypt)** — maintained by the [Python Cryptographic Authority (pyca)](https://pyca.org/); the bcrypt algorithm was designed by Niels Provos and David Mazières, based on the Blowfish cipher by Bruce Schneier.
+- **[msgpack](https://github.com/msgpack/msgpack-python)** — created and maintained by Inada Naoki and contributors; implements the [MessagePack](https://msgpack.org/) binary serialization format.
+- **[uv](https://github.com/astral-sh/uv)** — developed by Astral Software (Charlie Marsh and contributors), used for dependency management and packaging.
+- **[ruff](https://github.com/astral-sh/ruff)** — developed by Astral Software (Charlie Marsh and contributors), used for linting and formatting.
+- **[mypy](https://github.com/python/mypy)** — created by Jukka Lehtosalo and maintained by the Python community, used for static type checking.
+- **[pytest](https://github.com/pytest-dev/pytest)** — created by Holger Krekel and maintained by the pytest-dev team, used for the test suite.
+
+## AI assistance
+
+This project was developed with the help of AI tools.
 
 ## License
 

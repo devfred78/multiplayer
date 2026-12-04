@@ -400,6 +400,7 @@ Sessions preparing such a form receive `GAME_CREATION_FACTORY_UPDATED` notificat
 | Name | Type | Description | Settable |
 |------|------|-------------|----------|
 | `password_required` | `bool` | Indicates whether a server password is required. | No |
+| `persistence_on_change` | `bool` | When `True`, the persistent data is saved immediately after every change to a serialized object (admin-configurable via `SERVER_CONFIG_SET`, effective only when persistence is enabled). | Yes |
 
 **Methods:**
 

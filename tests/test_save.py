@@ -30,6 +30,19 @@ def test_unknown_format(tmp_path):
         Save(tmp_path / "save.dat", "yaml")
 
 
+def test_flush_json_replaces_the_file_without_temporary_leftovers(tmp_path):
+    file_path = tmp_path / "save.json"
+    save = Save(file_path, SaveFormat.JSON)
+    save.save_server_config({"marker": "first"})
+    save.flush()
+    save.save_server_config({"marker": "second"})
+    save.flush()
+
+    content = json.loads(file_path.read_text(encoding="utf-8"))
+    assert content["__server_config__"]["marker"] == "second"
+    assert [path.name for path in tmp_path.iterdir()] == ["save.json"]
+
+
 def test_save_and_load_player(tmp_path, save_format):
     file_path = tmp_path / "save.dat"
     save = Save(file_path, save_format)

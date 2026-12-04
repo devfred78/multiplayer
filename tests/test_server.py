@@ -77,6 +77,13 @@ def _dispatch(server, session, msg_type, payload=None):
     return _decode_messages(session.writer.buffer)[-1]
 
 
+async def _dispatch_async(server, session, msg_type, payload=None):
+    """Dispatches a request from an already running event loop."""
+    message = {"type": msg_type, "version": PROTOCOL_VERSION, "payload": payload or {}}
+    await server._dispatch(session, message)
+    return _decode_messages(session.writer.buffer)[-1]
+
+
 def test_server_instantiation_defaults():
     server = GameServer(name="Test Server")
     assert server.name == "Test Server"
@@ -1637,3 +1644,238 @@ def test_factory_templates_survive_a_restart(tmp_path):
     restored._load_persistence()
     assert restored._factory_templates[template_id].name == "Chess"
     assert restored._games[game_id].player_factory.ID == factory_id
+
+
+# Change-triggered persistence
+
+
+def test_persistence_on_change_config_field_and_validation():
+    server = GameServer()
+    assert server.persistence_on_change is False
+    admin_session, _ = _make_session(server, level=AccessLevel.ADMIN)
+
+    config = _dispatch(server, admin_session, "SERVER_CONFIG_GET")["payload"]["config"]
+    assert config["persistence_on_change"] is False
+
+    result = _dispatch(
+        server, admin_session, "SERVER_CONFIG_SET", {"persistence_on_change": True}
+    )
+    assert result["payload"]["success"] is True
+    assert "persistence_on_change" in result["payload"]["updated_fields"]
+    assert server.persistence_on_change is True
+    config = _dispatch(server, admin_session, "SERVER_CONFIG_GET")["payload"]["config"]
+    assert config["persistence_on_change"] is True
+
+    invalid = _dispatch(
+        server, admin_session, "SERVER_CONFIG_SET", {"persistence_on_change": "yes"}
+    )
+    assert invalid["payload"]["success"] is False
+    assert invalid["payload"]["error_code"] == "INVALID_DATA"
+    assert server.persistence_on_change is True
+
+
+@pytest.mark.parametrize("save_format", [SaveFormat.JSON, SaveFormat.SQLITE])
+def test_persistence_on_change_setting_survives_restart(tmp_path, save_format):
+    path = tmp_path / f"autosave_config.{save_format.value}"
+
+    async def exercise():
+        first = GameServer(port=0, persistence_mode=save_format, persistence_path=path)
+        await first.start()
+        try:
+            admin_session, _ = _make_session(first, level=AccessLevel.ADMIN)
+            result = await _dispatch_async(
+                first, admin_session, "SERVER_CONFIG_SET", {"persistence_on_change": True}
+            )
+            assert result["payload"]["success"] is True
+        finally:
+            await first.stop()
+
+        second = GameServer(port=0, persistence_mode=save_format, persistence_path=path)
+        await second.start()
+        try:
+            assert second.persistence_on_change is True
+        finally:
+            await second.stop()
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("save_format", [SaveFormat.JSON, SaveFormat.SQLITE])
+def test_persistence_on_change_saves_create_update_and_delete(tmp_path, save_format):
+    path = tmp_path / f"autosave_mutations.{save_format.value}"
+    username = f"autosaved_{save_format.value}"
+
+    async def exercise():
+        server = GameServer(port=0, persistence_mode=save_format, persistence_path=path)
+        await server.start()
+        try:
+            admin_session, _ = _make_session(server, level=AccessLevel.ADMIN)
+            await _dispatch_async(
+                server, admin_session, "SERVER_CONFIG_SET", {"persistence_on_change": True}
+            )
+
+            created = await _dispatch_async(
+                server,
+                admin_session,
+                "USER_CREATE",
+                {"username": username, "password": "secret"},
+            )
+            assert created["payload"]["success"] is True
+            saved = {user.username for user in Save(path, save_format).load(User)}
+            assert username in saved
+
+            updated = await _dispatch_async(
+                server,
+                admin_session,
+                "USER_UPDATE",
+                {"username": username, "role": "GROUP_ADMIN"},
+            )
+            assert updated["payload"]["success"] is True
+            restored = {user.username: user for user in Save(path, save_format).load(User)}
+            assert restored[username].role.name == "GROUP_ADMIN"
+
+            deleted = await _dispatch_async(
+                server, admin_session, "USER_DELETE", {"username": username}
+            )
+            assert deleted["payload"]["success"] is True
+            saved = {user.username for user in Save(path, save_format).load(User)}
+            assert username not in saved
+        finally:
+            await server.stop()
+            User._existing_usernames.discard(username)
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("save_format", [SaveFormat.JSON, SaveFormat.SQLITE])
+def test_persistence_on_change_disabled_keeps_the_previous_behavior(tmp_path, save_format):
+    path = tmp_path / f"autosave_disabled.{save_format.value}"
+    username = f"not_autosaved_{save_format.value}"
+
+    async def exercise():
+        server = GameServer(port=0, persistence_mode=save_format, persistence_path=path)
+        await server.start()
+        try:
+            admin_session, _ = _make_session(server, level=AccessLevel.ADMIN)
+            created = await _dispatch_async(
+                server,
+                admin_session,
+                "USER_CREATE",
+                {"username": username, "password": "secret"},
+            )
+            assert created["payload"]["success"] is True
+            saved = {user.username for user in Save(path, save_format).load(User)}
+            assert username not in saved
+        finally:
+            await server.stop()
+            User._existing_usernames.discard(username)
+
+        saved = {user.username for user in Save(path, save_format).load(User)}
+        assert username in saved
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("save_format", [SaveFormat.JSON, SaveFormat.SQLITE])
+def test_persistence_on_change_saves_after_garbage_collection(tmp_path, save_format):
+    path = tmp_path / f"autosave_gc.{save_format.value}"
+    username = f"gc_user_{save_format.value}"
+
+    async def exercise():
+        server = GameServer(
+            port=0,
+            persistence_mode=save_format,
+            persistence_path=path,
+            garbage_collection_periodicity=3600,
+        )
+        await server.start()
+        try:
+            admin_session, _ = _make_session(server, level=AccessLevel.ADMIN)
+            await _dispatch_async(
+                server, admin_session, "SERVER_CONFIG_SET", {"persistence_on_change": True}
+            )
+            created = await _dispatch_async(
+                server,
+                admin_session,
+                "USER_CREATE",
+                {"username": username, "password": "secret"},
+            )
+            assert created["payload"]["success"] is True
+
+            session, _ = _make_session(server, level=AccessLevel.BASE)
+            assert (await _dispatch_async(
+                server, session, "USER_LOGIN", {"username": username, "password": "secret"}
+            ))["payload"]["success"] is True
+            player_id = (await _dispatch_async(
+                server, session, "PLAYER_CREATE", {"name": "Doomed"}
+            ))["payload"]["player_id"]
+            game_id = (await _dispatch_async(
+                server, session, "GAME_CREATE", {"name": "Finished"}
+            ))["payload"]["game_id"]
+            assert (await _dispatch_async(
+                server,
+                session,
+                "GAME_JOIN",
+                {"game_id": game_id, "player_id": player_id, "role": "PLAYER"},
+            ))["payload"]["success"] is True
+            assert (await _dispatch_async(
+                server, session, "GAME_CONTROL", {"game_id": game_id, "action": "START"}
+            ))["payload"]["success"] is True
+            assert (await _dispatch_async(
+                server, session, "GAME_CONTROL", {"game_id": game_id, "action": "STOP"}
+            ))["payload"]["success"] is True
+
+            assert player_id in server._players
+            original_save = server._save_persistence
+            saves = []
+            server._save_persistence = lambda: saves.append(1)
+            try:
+                server._collect_finished_players()
+            finally:
+                server._save_persistence = original_save
+            assert player_id not in server._players
+            assert saves
+        finally:
+            await server.stop()
+            User._existing_usernames.discard(username)
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("save_format", [SaveFormat.JSON, SaveFormat.SQLITE])
+def test_persistence_on_change_saves_after_disconnection(tmp_path, save_format):
+    path = tmp_path / f"autosave_disconnect.{save_format.value}"
+
+    async def exercise():
+        server = GameServer(port=0, persistence_mode=save_format, persistence_path=path)
+        await server.start()
+        try:
+            session, _ = _make_session(server, level=AccessLevel.ADMIN)
+            await _dispatch_async(
+                server, session, "SERVER_CONFIG_SET", {"persistence_on_change": True}
+            )
+            game_id = (await _dispatch_async(
+                server, session, "GAME_CREATE", {"name": "Auto"}
+            ))["payload"]["game_id"]
+            player_id = (await _dispatch_async(
+                server, session, "PLAYER_CREATE", {"name": "Guest"}
+            ))["payload"]["player_id"]
+            joined = await _dispatch_async(
+                server,
+                session,
+                "GAME_JOIN",
+                {"game_id": game_id, "player_id": player_id, "role": "PLAYER"},
+            )
+            assert joined["payload"]["success"] is True
+
+            def saved_participants():
+                games = {game.ID: game for game in Save(path, save_format).load(Game)}
+                return list(games[game_id].players)
+
+            assert player_id in saved_participants()
+            server._close_session(session)
+            assert player_id not in saved_participants()
+        finally:
+            await server.stop()
+
+    asyncio.run(exercise())

@@ -13,10 +13,12 @@ The objects are first stored in an in-memory buffer through the
 """
 import json
 import logging
+import os
 import sqlite3
+import tempfile
 import threading
 from pathlib import Path
-from typing import Any, Dict, List, Union
+from typing import Any, Dict, List, Optional, Union
 
 from . import SaveFormat, UserRole, GameState
 from .exceptions import OptionError, SaveError
@@ -598,18 +600,38 @@ class Save:
     def _flush_json(self) -> None:
         """Writes the in-memory buffer to a JSON save file.
 
+        The content is first written to a temporary file in the same directory,
+        flushed to disk and then moved atomically onto the save file. A failure
+        or an interruption therefore leaves the previous save intact instead of
+        truncating it.
+
         Raises:
             SaveError: If the data cannot be written.
         """
+        temporary_path: Optional[Path] = None
         try:
             content = dict(self._data)
             if self._server_config:
                 content[_SERVER_CONFIG_CLASS] = self._server_config
-            with self.file_path.open("w", encoding="utf-8") as handle:
+            descriptor, temporary_name = tempfile.mkstemp(
+                dir=self.file_path.parent, prefix=f"{self.file_path.name}.", suffix=".tmp"
+            )
+            temporary_path = Path(temporary_name)
+            with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
                 json.dump(content, handle, indent=2)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(temporary_path, self.file_path)
+            temporary_path = None
         except OSError as exc:
             logger.exception("Failed to write JSON save file.")
             raise SaveError(f"Cannot write save file: {self.file_path}") from exc
+        finally:
+            if temporary_path is not None:
+                try:
+                    temporary_path.unlink()
+                except OSError:  # pragma: no cover - defensive
+                    pass
 
     def _flush_sqlite(self) -> None:
         """Writes the in-memory buffer to an SQLite save file.

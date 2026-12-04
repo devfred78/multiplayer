@@ -21,7 +21,7 @@ Server IP : 65432  ── Windows Firewall ──▶  GameServer (Python)
                          C:\multiplayer\data\server_data.db
 ```
 
-The project is a Python library (`multiplayer`, version 3.0.1) that requires
+The project is a Python library (`multiplayer`, version 3.1.1) that requires
 **Python 3.10 or newer** and the `bcrypt` and `msgpack` dependencies. The
 launch script provided by the repository is `scripts\run_server.py`; it
 accepts the same options used in the Docker and Debian guides.

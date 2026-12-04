@@ -291,6 +291,8 @@ class GameServer:
         host (str): The IPv4 address the server listens on.
         port (int): The main TCP port the server listens on.
         use_tls (bool): Whether TLS is enabled on the main port.
+        persistence_on_change (bool): Whether the persistent data is saved on
+            every change to a serialized object.
     """
 
     # Minimal access level required for each request type.
@@ -401,6 +403,34 @@ class GameServer:
         "SERVER_CONTROL": "SERVER_CONTROL_RESPONSE",
     }
 
+    # Requests whose handlers mutate the serialized domain state. When
+    # ``persistence_on_change`` is enabled, a save is performed after each of
+    # them. ``SERVER_CONFIG_SET`` is excluded: it already saves the data itself.
+    _AUTOSAVE_REQUESTS = frozenset({
+        "PLAYER_CREATE",
+        "PLAYER_UPDATE",
+        "USER_CREATE",
+        "USER_UPDATE",
+        "USER_DELETE",
+        "GAME_CREATE",
+        "GAME_JOIN",
+        "GAME_LEAVE",
+        "GAME_CONTROL",
+        "GAME_PLAYER_ORDER",
+        "GAME_NEXT_TURN",
+        "GAME_KICK",
+        "GAME_FACTORY_JOIN",
+        "FACTORY_TEMPLATE_CREATE",
+        "FACTORY_TEMPLATE_UPDATE",
+        "FACTORY_TEMPLATE_DELETE",
+        "GROUP_CREATE",
+        "GROUP_ADD_GAME",
+        "GROUP_REMOVE_GAME",
+        "GROUP_DELETE",
+        "GROUP_PASSWORD_SET",
+        "GROUP_FACTORY_SET",
+    })
+
     def __init__(
         self,
         host: str = DEFAULT_HOST,
@@ -494,6 +524,8 @@ class GameServer:
         self.unauthenticated_observer_join_allowed: bool = True
         self.participants_visible_to_all: bool = False
         self.hidden: bool = False
+        # When enabled, every change to a serialized object is saved at once.
+        self.persistence_on_change: bool = False
 
         # Persistence configuration.
         self.persistence_mode: Optional[SaveFormat] = persistence_mode
@@ -521,6 +553,11 @@ class GameServer:
         self._game_creator_session: Dict[str, str] = {}
         self._game_creator_user: Dict[str, str] = {}
         self._audit_log: List[Dict[str, Any]] = []
+
+        # Suspends the automatic saves during bulk operations (shutdown,
+        # configuration updates and persistence loading) that already save or
+        # restore the data themselves.
+        self._autosave_suspended: bool = False
 
         # Runtime state.
         self._sessions: Dict[str, ClientSession] = {}
@@ -632,8 +669,12 @@ class GameServer:
 
         await self._broadcast_shutdown()
 
+        # Closing the sessions only updates volatile state and the participants
+        # of a few games: one final save is enough.
+        self._autosave_suspended = True
         for session in list(self._sessions.values()):
             self._close_session(session)
+        self._autosave_suspended = False
         self._sessions.clear()
 
         if self._discovery_transport is not None:
@@ -788,6 +829,7 @@ class GameServer:
 
         admin.role = UserRole.SERVER_ADMIN
         self._users[admin.username] = admin
+        self._maybe_autosave()
 
     def _load_persistence(self) -> None:
         """Loads persistent data into memory when persistence is enabled."""
@@ -807,6 +849,7 @@ class GameServer:
                 "unauthenticated_observer_join_allowed",
                 "participants_visible_to_all",
                 "hidden",
+                "persistence_on_change",
             ):
                 if isinstance(config.get(field), bool):
                     setattr(self, field, config[field])
@@ -940,6 +983,7 @@ class GameServer:
                 "unauthenticated_observer_join_allowed": self.unauthenticated_observer_join_allowed,
                 "participants_visible_to_all": self.participants_visible_to_all,
                 "hidden": self.hidden,
+                "persistence_on_change": self.persistence_on_change,
                 "persistence_periodicity": self.persistence_periodicity,
                 "server_hash": self._server_hash,
                 "game_creators": {
@@ -951,6 +995,18 @@ class GameServer:
             self._save.flush()
         except MultiplayerError:
             logger.exception("Failed to persist data.")
+
+    def _maybe_autosave(self) -> None:
+        """Saves the persistent data when change-triggered saving is enabled.
+
+        The helper does nothing when persistence is disabled or when it is
+        called from an operation that already saves or restores the data. It is
+        deliberately synchronous: like :meth:`_save_persistence`, it can be
+        called from both synchronous handlers and asynchronous ones, but it
+        blocks the event loop for the duration of the disk write.
+        """
+        if self.persistence_on_change and not self._autosave_suspended:
+            self._save_persistence()
 
     # ------------------------------------------------------------------ #
     # Serialization and framing
@@ -1128,6 +1184,10 @@ class GameServer:
             return
 
         resp_type, resp_payload = result
+        # Saving after the handler has completed keeps the snapshot consistent
+        # for operations that mutate several objects in sequence.
+        if msg_type in self._AUTOSAVE_REQUESTS and resp_payload.get("success") is True:
+            self._maybe_autosave()
         await self._send(session, self._make_response(resp_type, resp_payload, request_id))
 
     @staticmethod
@@ -1225,6 +1285,9 @@ class GameServer:
             session.writer.close()
         except Exception:  # pragma: no cover - defensive
             pass
+        # The departed guest players have been removed from the participants of
+        # their games: those lists are part of the saved data.
+        self._maybe_autosave()
 
     def _remove_session_players_from_game(self, session: ClientSession, game_id: str) -> None:
         """Removes the guest players of a session from a game on disconnection.
@@ -1544,6 +1607,7 @@ class GameServer:
             session.detach_players(finished)
         for user in self._users.values():
             user.players_id[:] = [pid for pid in user.players_id if pid not in finished]
+        self._maybe_autosave()
 
     # ------------------------------------------------------------------ #
     # Connection and access handlers
@@ -4090,6 +4154,7 @@ class GameServer:
                 "unauthenticated_observer_join_allowed": self.unauthenticated_observer_join_allowed,
                 "participants_visible_to_all": self.participants_visible_to_all,
                 "hidden": self.hidden,
+                "persistence_on_change": self.persistence_on_change,
                 "persistence_periodicity": self.persistence_periodicity,
                 "server_password_set": self._server_hash is not None,
             },
@@ -4119,8 +4184,10 @@ class GameServer:
             if value != self.name:
                 self.name = value
                 updated.append("name")
+                self._autosave_suspended = True
                 for client in list(self._sessions.values()):
                     self._close_session(client)
+                self._autosave_suspended = False
         if "user_registration_enabled" in payload:
             value = payload["user_registration_enabled"]
             if not isinstance(value, bool):
@@ -4191,6 +4258,16 @@ class GameServer:
                 }
             self.hidden = value
             updated.append("hidden")
+        if "persistence_on_change" in payload:
+            value = payload["persistence_on_change"]
+            if not isinstance(value, bool):
+                return "SERVER_CONFIG_SET_RESPONSE", {
+                    "success": False,
+                    "error_code": "INVALID_DATA",
+                    "message": "persistence_on_change must be a boolean.",
+                }
+            self.persistence_on_change = value
+            updated.append("persistence_on_change")
         if "persistence_periodicity" in payload:
             value = payload["persistence_periodicity"]
             if not isinstance(value, int) or isinstance(value, bool) or value < 0:
@@ -4211,8 +4288,10 @@ class GameServer:
                 payload["server_password"].encode(), bcrypt.gensalt()
             ).decode()
             updated.append("server_password")
+            self._autosave_suspended = True
             for client in list(self._sessions.values()):
                 self._close_session(client)
+            self._autosave_suspended = False
         self._save_persistence()
         self._audit("SERVER_CONFIG_SET", session, "server")
         return "SERVER_CONFIG_SET_RESPONSE", {

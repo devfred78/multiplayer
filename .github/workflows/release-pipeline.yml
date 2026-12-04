@@ -3,7 +3,13 @@ name: Release pipeline
 on:
   push:
     tags:
-      - 'v*'
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Version tag to release (vX.Y.Z)'
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -11,36 +17,72 @@ permissions:
   id-token: write
 
 jobs:
+  validate-tag:
+    name: Validate release tag
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check tag format and target branch
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [[ ! "${RELEASE_TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Invalid tag '${RELEASE_TAG}': expected format vX.Y.Z."
+            exit 1
+          fi
+
+          git fetch --force origin '+refs/heads/main:refs/remotes/origin/main'
+
+          if ! git rev-parse --verify --quiet "refs/tags/${RELEASE_TAG}" > /dev/null; then
+            echo "::error::Tag '${RELEASE_TAG}' does not exist."
+            exit 1
+          fi
+
+          tag_commit=$(git rev-parse "refs/tags/${RELEASE_TAG}^{commit}")
+          if ! git merge-base --is-ancestor "${tag_commit}" origin/main; then
+            echo "::error::Tag '${RELEASE_TAG}' does not point to a commit on main."
+            exit 1
+          fi
+
   lint:
+    needs: validate-tag
     uses: ./.github/workflows/lint.yml
     with:
-      release_tag: ${{ github.ref_name }}
+      release_tag: ${{ inputs.release_tag || github.ref_name }}
     secrets: inherit
 
   test:
     needs: lint
     uses: ./.github/workflows/test.yml
     with:
-      release_tag: ${{ github.ref_name }}
+      release_tag: ${{ inputs.release_tag || github.ref_name }}
     secrets: inherit
 
   release:
     needs: test
     uses: ./.github/workflows/release.yml
     with:
-      release_tag: ${{ github.ref_name }}
+      release_tag: ${{ inputs.release_tag || github.ref_name }}
     secrets: inherit
 
   pypi:
     needs: release
     uses: ./.github/workflows/pypi.yml
     with:
-      release_tag: ${{ github.ref_name }}
+      release_tag: ${{ inputs.release_tag || github.ref_name }}
     secrets: inherit
 
   docker:
     needs: pypi
     uses: ./.github/workflows/docker.yml
     with:
-      release_tag: ${{ github.ref_name }}
+      release_tag: ${{ inputs.release_tag || github.ref_name }}
     secrets: inherit

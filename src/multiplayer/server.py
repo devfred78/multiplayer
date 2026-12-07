@@ -540,6 +540,9 @@ class GameServer:
         else:
             self.persistence_path = DEFAULT_JSON_PERSISTENCE_PATH
         self._save: Optional[Save] = None
+        # Format used if persistence is enabled later through SERVER_CONFIG_SET.
+        # A server started without persistence defaults to JSON.
+        self._persistence_format: SaveFormat = persistence_mode or SaveFormat.JSON
 
         # Domain registries shared by all sessions.
         self._users: Dict[str, User] = {}
@@ -579,6 +582,17 @@ class GameServer:
         """
         return self._server_hash is not None
 
+    @property
+    def persistence_enabled(self) -> bool:
+        """Indicates whether the server currently persists its data.
+
+        Returns:
+            bool: ``True`` when a storage format is configured, whether it was
+            given at construction, restored from a save file or enabled through
+            ``SERVER_CONFIG_SET``.
+        """
+        return self.persistence_mode is not None
+
     def build_discovery_response(self) -> Dict[str, Any]:
         """Builds the discovery response advertised on the local network.
 
@@ -615,6 +629,8 @@ class GameServer:
         if self._running:
             return
 
+        if self.persistence_mode is None:
+            self._discover_persistence_from_save()
         self._load_persistence()
         self._ensure_server_admin()
 
@@ -831,6 +847,47 @@ class GameServer:
         self._users[admin.username] = admin
         self._maybe_autosave()
 
+    def _discover_persistence_from_save(self) -> None:
+        """Restores persistence enabled at runtime during a previous session.
+
+        A server started without ``persistence_mode`` cannot know which save
+        file to read. The format and path recorded in a save file by
+        ``_save_persistence`` are therefore used to re-enable persistence at
+        startup. An explicit constructor configuration always takes precedence,
+        and a save file without those fields is left untouched.
+        """
+        candidates: list[Tuple[Path, SaveFormat]] = []
+        if self.persistence_path is not None:
+            candidates.append((self.persistence_path, self._persistence_format))
+        else:
+            candidates.extend(
+                (
+                    (DEFAULT_JSON_PERSISTENCE_PATH, SaveFormat.JSON),
+                    (DEFAULT_SQLITE_PERSISTENCE_PATH, SaveFormat.SQLITE),
+                )
+            )
+        for path, save_format in candidates:
+            if not path.exists():
+                continue
+            try:
+                config = Save(path, save_format).load_server_config()
+            except MultiplayerError:
+                continue
+            mode = config.get("persistence_mode")
+            if not isinstance(mode, str):
+                continue
+            try:
+                discovered_format = SaveFormat(mode)
+            except ValueError:
+                continue
+            saved_path = config.get("persistence_path")
+            self.persistence_path = (
+                Path(saved_path) if isinstance(saved_path, str) and saved_path else path
+            )
+            self._persistence_format = discovered_format
+            self.persistence_mode = discovered_format
+            return
+
     def _load_persistence(self) -> None:
         """Loads persistent data into memory when persistence is enabled."""
         if self.persistence_mode is None or self.persistence_path is None:
@@ -943,7 +1000,9 @@ class GameServer:
         """
         return [self._games[game_id] for game_id in group.games if game_id in self._games]
 
-    def _save_persistence(self) -> None:
+    def _save_persistence(
+        self, overrides: Optional[Dict[str, Any]] = None
+    ) -> None:
         """Persists the in-memory domain objects when persistence is enabled.
 
         The save buffer is cleared first so that objects deleted from the
@@ -951,6 +1010,11 @@ class GameServer:
         account are saved: a guest player belongs to a session, which does not
         survive a restart, so it could never be used again. The games keep
         the IDs of all their participants, guests included.
+
+        Args:
+            overrides (Dict[str, Any] | None): Values replacing the ones
+                normally written to the saved configuration. Used to record a
+                disabling of persistence before its format is cleared.
         """
         if self.persistence_mode is None or self.persistence_path is None:
             return
@@ -974,7 +1038,7 @@ class GameServer:
             for player in self._players.values():
                 if player.ID in persistent_ids:
                     self._save.save(player)
-            self._save.save_server_config({
+            config: Dict[str, Any] = {
                 "name": self.name,
                 "user_registration_enabled": self.user_registration_enabled,
                 "orphan_games_allowed": self.orphan_games_allowed,
@@ -985,13 +1049,22 @@ class GameServer:
                 "hidden": self.hidden,
                 "persistence_on_change": self.persistence_on_change,
                 "persistence_periodicity": self.persistence_periodicity,
+                "persistence_mode": (
+                    self.persistence_mode.value if self.persistence_mode is not None else None
+                ),
+                "persistence_path": (
+                    str(self.persistence_path) if self.persistence_path is not None else None
+                ),
                 "server_hash": self._server_hash,
                 "game_creators": {
                     game_id: username
                     for game_id, username in self._game_creator_user.items()
                     if game_id in self._games
                 },
-            })
+            }
+            if overrides:
+                config.update(overrides)
+            self._save.save_server_config(config)
             self._save.flush()
         except MultiplayerError:
             logger.exception("Failed to persist data.")
@@ -4154,6 +4227,7 @@ class GameServer:
                 "unauthenticated_observer_join_allowed": self.unauthenticated_observer_join_allowed,
                 "participants_visible_to_all": self.participants_visible_to_all,
                 "hidden": self.hidden,
+                "persistence_enabled": self.persistence_enabled,
                 "persistence_on_change": self.persistence_on_change,
                 "persistence_periodicity": self.persistence_periodicity,
                 "server_password_set": self._server_hash is not None,
@@ -4258,6 +4332,42 @@ class GameServer:
                 }
             self.hidden = value
             updated.append("hidden")
+        if "persistence_enabled" in payload:
+            value = payload["persistence_enabled"]
+            if not isinstance(value, bool):
+                return "SERVER_CONFIG_SET_RESPONSE", {
+                    "success": False,
+                    "error_code": "INVALID_DATA",
+                    "message": "persistence_enabled must be a boolean.",
+                }
+            if value and self.persistence_mode is None:
+                self.persistence_mode = self._persistence_format
+                if self.persistence_path is None:
+                    self.persistence_path = (
+                        DEFAULT_SQLITE_PERSISTENCE_PATH
+                        if self.persistence_mode == SaveFormat.SQLITE
+                        else DEFAULT_JSON_PERSISTENCE_PATH
+                    )
+                self.persistence_path.parent.mkdir(parents=True, exist_ok=True)
+                self._save = None
+                if (
+                    self._running
+                    and self.persistence_periodicity > 0
+                    and self._persistence_task is None
+                ):
+                    self._persistence_task = asyncio.ensure_future(
+                        self._persistence_loop()
+                    )
+            elif not value and self.persistence_mode is not None:
+                # Record the disabling while the format is still known, so a
+                # restart does not re-enable persistence from the save file.
+                self._save_persistence({"persistence_mode": None})
+                self.persistence_mode = None
+                if self._persistence_task is not None:
+                    self._persistence_task.cancel()
+                    self._persistence_task = None
+                self._save = None
+            updated.append("persistence_enabled")
         if "persistence_on_change" in payload:
             value = payload["persistence_on_change"]
             if not isinstance(value, bool):

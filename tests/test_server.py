@@ -668,6 +668,77 @@ def test_server_config_get_and_set_persistence_periodicity():
     assert bad_res_bool["payload"]["error_code"] == "INVALID_DATA"
 
 
+def test_persistence_can_be_enabled_and_disabled_at_runtime(tmp_path):
+    path = tmp_path / "runtime.json"
+    server = GameServer(persistence_path=path)
+    admin_session, _ = _make_session(server, level=AccessLevel.ADMIN)
+
+    config = _dispatch(server, admin_session, "SERVER_CONFIG_GET")["payload"]["config"]
+    assert config["persistence_enabled"] is False
+
+    enabled = _dispatch(
+        server, admin_session, "SERVER_CONFIG_SET", {"persistence_enabled": True}
+    )
+    assert enabled["payload"]["success"] is True
+    assert "persistence_enabled" in enabled["payload"]["updated_fields"]
+    assert server.persistence_enabled is True
+    server.save_persistence()
+    saved = Save(path, SaveFormat.JSON).load_server_config()
+    assert saved["persistence_mode"] == "json"
+    assert saved["persistence_path"] == str(path)
+
+    disabled = _dispatch(
+        server, admin_session, "SERVER_CONFIG_SET", {"persistence_enabled": False}
+    )
+    assert disabled["payload"]["success"] is True
+    assert server.persistence_enabled is False
+    assert Save(path, SaveFormat.JSON).load_server_config()["persistence_mode"] is None
+
+    invalid = _dispatch(
+        server, admin_session, "SERVER_CONFIG_SET", {"persistence_enabled": "yes"}
+    )
+    assert invalid["payload"]["success"] is False
+    assert invalid["payload"]["error_code"] == "INVALID_DATA"
+
+
+def test_runtime_persistence_survives_a_restart(tmp_path):
+    path = tmp_path / "restart.json"
+    username = "runtime_persisted"
+
+    async def exercise():
+        server = GameServer(port=0, persistence_path=path)
+        await server.start()
+        try:
+            admin_session, _ = _make_session(server, level=AccessLevel.ADMIN)
+            await _dispatch_async(
+                server,
+                admin_session,
+                "SERVER_CONFIG_SET",
+                {"persistence_enabled": True},
+            )
+            created = await _dispatch_async(
+                server,
+                admin_session,
+                "USER_CREATE",
+                {"username": username, "password": "secret"},
+            )
+            assert created["payload"]["success"] is True
+        finally:
+            await server.stop()
+
+        restarted = GameServer(port=0, persistence_path=path)
+        await restarted.start()
+        try:
+            assert restarted.persistence_enabled is True
+            saved_users = {user.username for user in Save(path, SaveFormat.JSON).load(User)}
+            assert username in saved_users
+        finally:
+            await restarted.stop()
+
+    asyncio.run(exercise())
+    User._existing_usernames.discard(username)
+
+
 def test_cyclic_persistence_loop_saves_periodically(tmp_path):
     path = tmp_path / "server_cyclic.json"
 

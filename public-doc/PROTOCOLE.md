@@ -397,7 +397,7 @@ The current access level is retained until one of the following events:
 - revocation of rights;
 - server shutdown.
 
-Server persistence does not remember the current access level of clients. When a client reconnects, it starts a new session at the `OPEN` level. When persistence is enabled, server configuration changes made through `SERVER_CONFIG_SET` are also saved and restored, including the server name, access policies, visibility, and server password hash.
+Server persistence does not remember the current access level of clients. When a client reconnects, it starts a new session at the `OPEN` level. When persistence is enabled, server configuration changes made through `SERVER_CONFIG_SET` are also saved and restored, including the server name, access policies, visibility, and server password hash. An administrator may also enable or disable persistence at runtime with `payload.persistence_enabled`; the format and the path of the save file are recorded in that file and reused at the next start.
 
 When persistence is enabled, an administrator may also set `persistence_on_change` to `true` through `SERVER_CONFIG_SET`: the server then writes the save file immediately after every change to a serialized object (creation, modification or deletion of a user, player, game, group or factory template, and the related server configuration changes). This setting is itself saved and restored. It has no effect when persistence is disabled; periodic saving and saving on shutdown remain active.
 
@@ -4416,6 +4416,7 @@ Retrieves the current server configuration. Sensitive values are never returned 
       "unauthenticated_observer_join_allowed": true,
       "participants_visible_to_all": false,
       "hidden": false,
+      "persistence_enabled": false,
       "persistence_on_change": false,
       "persistence_periodicity": 0,
       "server_password_set": true
@@ -4436,6 +4437,7 @@ Retrieves the current server configuration. Sensitive values are never returned 
 | `payload.config.unauthenticated_observer_join_allowed` | `boolean` | - | Indicates whether clients at `BASE` level without an authenticated user may join games as observers. |
 | `payload.config.participants_visible_to_all` | `boolean` | - | Indicates whether every client may list the participants of a game (`GAME_PARTICIPANTS_LIST`). When `false` (default), only a server administrator, an administrator of a group holding the game and the creator of the game may. |
 | `payload.config.hidden` | `boolean` | - | Indicates whether the server is hidden on the network. |
+| `payload.config.persistence_enabled` | `boolean` | - | Indicates whether persistence is currently active, whether it was enabled at startup, restored from the save file or enabled through `SERVER_CONFIG_SET`. |
 | `payload.config.persistence_on_change` | `boolean` | - | Indicates whether the server saves the persistent data immediately after every change to a serialized object (no effect when persistence is disabled). |
 | `payload.config.persistence_periodicity` | `number` | - | Persistence save period in seconds (`0` if periodic saving is disabled). |
 | `payload.config.server_password_set` | `boolean` | - | Indicates whether a server password is set. |
@@ -4707,6 +4709,13 @@ Allows you to modify server configuration settings in real time.
 > rewrites the whole save file. On a busy server this increases disk I/O and may
 > briefly delay the processing of other requests.
 
+> **Note:** `payload.persistence_enabled` activates or deactivates persistence
+> at runtime. Enabling it uses the format chosen at startup (JSON by default)
+> and the configured save path (or the default path for that format), then
+> writes the current in-memory data to the save file. The format and path are
+> recorded in that file, so persistence is restored on the next start.
+> Disabling it stops all automatic saves but keeps the already saved data.
+
 #### Example (Disabling persistent accounts)
 ```json
 {
@@ -4736,6 +4745,7 @@ Allows you to modify server configuration settings in real time.
 | `payload.participants_visible_to_all` | `boolean` | No | Makes the participants of the games visible to every client (`true`), or only to the server administrators, the administrators of the group of each game and the creator of each game (`false`). |
 | `payload.server_password` | `string` | No | Sets the new general server password. |
 | `payload.hidden` | `boolean` | No | Defines whether the server is hidden on the network. |
+| `payload.persistence_enabled` | `boolean` | No | Activates/deactivates persistence at runtime. Enabling uses the startup format (JSON by default) and save path; both are recorded in the save file for the next start. |
 | `payload.persistence_on_change` | `boolean` | No | Enables/disables immediate saving after every change to a serialized object (only effective when persistence is enabled). |
 | `payload.persistence_periodicity` | `number` | No | Sets the persistence save period in seconds (`0` to disable periodic saving). |
 

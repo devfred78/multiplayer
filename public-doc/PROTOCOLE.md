@@ -488,6 +488,7 @@ Examples:
 - join a game as an observer;
 - leave a game;
 - start, pause, resume or end a game;
+- delete a finished game, when the server allows it;
 - change the order of players in a turn-based game;
 - consult the player factory of a game, to build the player creation form;
 - create a player from the player factory of a game and make it join the game;
@@ -643,7 +644,7 @@ The following principles apply:
 The protocol distinguishes two notions:
 
 - **The major version**, transmitted in the `version` field of each message (currently `2`). It expresses the ability of two programs to communicate, and only changes in the event of a compatibility break.
-- **The revision**, of the form `major.minor` (currently `2.1`). It expresses the available features. It is not transmitted in each message, but announced by the server, in the discovery response (`revision` field of `DISCOVERY_RESPONSE`) and in the response to the `PROTOCOL_INFO` request.
+- **The revision**, of the form `major.minor` (currently `2.2`). It expresses the available features. It is not transmitted in each message, but announced by the server, in the discovery response (`revision` field of `DISCOVERY_RESPONSE`) and in the response to the `PROTOCOL_INFO` request.
 
 A minor revision can only add new message types, new optional fields or new error codes. It never modifies the behavior of existing messages for a client that does not use these additions. A client can thus communicate with a server of a lower or higher revision than its own, for all the features they have in common. Before using a feature introduced by a given revision, a client must check that the server announces a sufficient revision. A server that does not recognize a message type responds with the `UNKNOWN_TYPE` error code.
 
@@ -656,7 +657,11 @@ Each message introduced by a minor revision is flagged in its description by the
 | 2.0 | Initial revision of version 2 of the protocol. |
 | 2.1 | Player factories: factory template management messages (`FACTORY_TEMPLATE_LIST`, `FACTORY_TEMPLATE_GET`, `FACTORY_TEMPLATE_CREATE`, `FACTORY_TEMPLATE_UPDATE`, `FACTORY_TEMPLATE_DELETE`), consultation of the player factory of a game and creation of a player from it (`GAME_FACTORY_GET`, `GAME_FACTORY_JOIN`), `GAME_FACTORY_UPDATED` notification, `factory_template_id` field of `GAME_CREATE`, `has_player_factory` field of `GAME_LIST_RESPONSE`, checks of the factory options and `details` field of `GAME_JOIN_RESPONSE`, `static_attributes` and `dynamic_attributes` fields of `PLAYER_CREATE`, and associated error codes (`FACTORY_TEMPLATE_NOT_FOUND`, `INVALID_OPTION`, `INVALID_OPTION_VALUE`, `LACKING_OPTION`, `NO_PLAYER_FACTORY`, `OPTION_ALREADY_EXISTS`, `OPTION_VALUE_ALREADY_GIVEN`). Game factories: `factory_type` field of the `FACTORY_TEMPLATE_*` messages, `game_factory_template_id` field of `GROUP_CREATE`, `GROUP_FACTORY_SET` and `GROUP_FACTORY_GET` requests, `game_factory_values` field of `GAME_CREATE`, `GAME_CREATION_FACTORY_UPDATED` notification, `has_game_factory` field of `GROUP_LIST_RESPONSE` and `GROUP_FACTORY_SET_RESPONSE`, `game_factory_template_id` field of `GROUP_LIST_RESPONSE`, `template_id` field of `GROUP_FACTORY_GET_RESPONSE`, and associated error codes (`GROUP_HAS_GAMES`, `NO_GAME_FACTORY`). Revision announcement: `PROTOCOL_INFO` request and `revision` field of `DISCOVERY_RESPONSE`. |
 
+| 2.2 | Deletion of finished games: `GAME_DELETE` request, `GAME_DELETED` notification, `finished_game_deletion_allowed` and `finished_game_deletion_authority` fields of `SERVER_CONFIG_GET_RESPONSE` and `SERVER_CONFIG_SET`, and associated error codes (`GAME_NOT_FINISHED`). |
+
 Compatibility between revisions 2.0 and 2.1: a revision 2.0 client keeps working with a revision 2.1 server. However, it can only join as a player a game that has a player factory (`GAME_JOIN`) if its player carries the values expected by the factory; otherwise, it receives one of the error codes `LACKING_OPTION`, `INVALID_OPTION_VALUE` or `OPTION_VALUE_ALREADY_GIVEN`, which it handles like any other error. A revision 2.1 client connected to a revision 2.0 server must not use the messages introduced by revision 2.1: the server would respond `UNKNOWN_TYPE`, and would ignore the new optional fields. A revision 2.1 client must only use the game factory messages and fields if the server announces the `game_factory` feature in its `features` list.
+
+A revision 2.1 client keeps working with a revision 2.2 server: the new settings are simply absent from the configuration, so finished-game deletion stays disabled for clients which do not use it. A revision 2.2 client must not send `GAME_DELETE` to a revision 2.1 or earlier server, which would answer `UNKNOWN_TYPE`.
 
 ### General security
 
@@ -4098,6 +4103,7 @@ This section describes messages reserved for administrators for overall server, 
 | Players | List all players | `PLAYER_LIST_ALL` | `ADMIN` | Global |
 | Parts | List the participants of a game | `GAME_PARTICIPANTS_LIST` | `ADMIN`, `GROUP_ADMIN` of the group, `BASE` (creator), or `BASE` when `participants_visible_to_all` is enabled | By game or by group |
 | Parts | Exclude a player or observer | `GAME_KICK` | `ADMIN` | Overall or by group |
+| Parts | Delete a finished game | `GAME_DELETE` | `BASE` when deletion is enabled and the actor is authorized | By game |
 | Groups | Create a group | `GROUP_CREATE` | `ADMIN` | Global |
 | Groups | List groups | `GROUP_LIST` | `BASE` or higher | Global |
 | Groups | Subscribe to a group | `GROUP_SUBSCRIBE` | `BASIC` | By session |
@@ -4415,6 +4421,8 @@ Retrieves the current server configuration. Sensitive values are never returned 
       "unauthenticated_player_join_allowed": true,
       "unauthenticated_observer_join_allowed": true,
       "participants_visible_to_all": false,
+      "finished_game_deletion_allowed": false,
+      "finished_game_deletion_authority": 0,
       "hidden": false,
       "persistence_enabled": false,
       "persistence_on_change": false,
@@ -4436,6 +4444,8 @@ Retrieves the current server configuration. Sensitive values are never returned 
 | `payload.config.unauthenticated_player_join_allowed` | `boolean` | - | Indicates whether clients at `BASE` level without an authenticated user may join games as players. |
 | `payload.config.unauthenticated_observer_join_allowed` | `boolean` | - | Indicates whether clients at `BASE` level without an authenticated user may join games as observers. |
 | `payload.config.participants_visible_to_all` | `boolean` | - | Indicates whether every client may list the participants of a game (`GAME_PARTICIPANTS_LIST`). When `false` (default), only a server administrator, an administrator of a group holding the game and the creator of the game may. |
+| `payload.config.finished_game_deletion_allowed` | `boolean` | - | Indicates whether finished games may be deleted (`GAME_DELETE`). Disabled by default. |
+| `payload.config.finished_game_deletion_authority` | `number` | - | Actors allowed to delete a finished game when deletion is enabled: `0` for the server administrator only (default), `1` for server and group administrators, `2` for them and the creator of the game. |
 | `payload.config.hidden` | `boolean` | - | Indicates whether the server is hidden on the network. |
 | `payload.config.persistence_enabled` | `boolean` | - | Indicates whether persistence is currently active, whether it was enabled at startup, restored from the save file or enabled through `SERVER_CONFIG_SET`. |
 | `payload.config.persistence_on_change` | `boolean` | - | Indicates whether the server saves the persistent data immediately after every change to a serialized object (no effect when persistence is disabled). |
@@ -4594,6 +4604,73 @@ Forces the removal of a player or observer from a game.
 
 ---
 
+### Deletion of a finished game
+
+**Direction:** Client → Server  
+**Transport:** TCP  
+**Encoding:** JSON UTF-8  
+**Minimum access level:** `BASE`  
+**Minimum revision:** 2.2
+
+Permanently deletes a finished game from the server. The request is only accepted when the `finished_game_deletion_allowed` setting is enabled (see `SERVER_CONFIG_SET`) and when the actor is authorized by `finished_game_deletion_authority`:
+
+| Authority | Value | Authorized actors |
+|---|---:|---|
+| Server administrator only (default) | `0` | Server administrators |
+| Server and group administrators | `1` | Server administrators, and administrators of the group holding the game |
+| Administrators and creator | `2` | The above, and the creator of the game (possibly at the `BASE` level) |
+
+A game which is not finished cannot be deleted (`GAME_NOT_FINISHED`). On success, the game is removed from the server and from its groups, and the clients receive `GROUP_GAME_REMOVED` (for the subscribers of each group holding the game) and `GAME_DELETED` (for every connected client).
+
+#### Example
+```json
+{
+  "type": "GAME_DELETE",
+  "version": 2,
+  "payload": {
+    "game_id": "game_uuid"
+  }
+}
+```
+#### Fields (`GAME_DELETE`)
+
+| Field | JSON type | Mandatory | Description |
+|---|---|---:|---|
+| `type` | `string` | Yes | `"GAME_DELETE"` |
+| `version` | `number` | Yes | `2` |
+| `payload.game_id` | `string` | Yes | UUID of the finished game to delete. |
+
+#### Response (`GAME_DELETE_RESPONSE`)
+```json
+{
+  "type": "GAME_DELETE_RESPONSE",
+  "version": 2,
+  "payload": {
+    "success": true,
+    "message": "Game deleted successfully"
+  }
+}
+```
+#### Fields (`GAME_DELETE_RESPONSE`)
+
+| Field | JSON type | Mandatory | Description |
+|---|---|---:|---|
+| `type` | `string` | Yes | `"GAME_DELETE_RESPONSE"` |
+| `version` | `number` | Yes | `2` |
+| `payload.success` | `boolean` | Yes | `true` if the game was deleted. |
+| `payload.error_code` | `string` | No | Error code on failure. |
+| `payload.message` | `string` | Yes | Information or error message. |
+
+#### Error codes (`GAME_DELETE_RESPONSE`)
+
+| Code | Description |
+|---|---|
+| `GAME_NOT_FOUND` | The specified game does not exist. |
+| `GAME_NOT_FINISHED` | The game is not finished. |
+| `INSUFFICIENT_PERMISSIONS` | Deletion is disabled, or the client is not an authorized actor. |
+
+---
+
 ### User account management
 
 **Direction:** Client → Server  
@@ -4743,6 +4820,8 @@ Allows you to modify server configuration settings in real time.
 | `payload.unauthenticated_player_join_allowed` | `boolean` | No | Allows or disallows joining a game as a player by a `BASE` session without an authenticated user. |
 | `payload.unauthenticated_observer_join_allowed` | `boolean` | No | Allows or disallows joining a game as an observer by a `BASE` session without an authenticated user. |
 | `payload.participants_visible_to_all` | `boolean` | No | Makes the participants of the games visible to every client (`true`), or only to the server administrators, the administrators of the group of each game and the creator of each game (`false`). |
+| `payload.finished_game_deletion_allowed` | `boolean` | No | Enables (`true`) or disables (`false`) the deletion of finished games through `GAME_DELETE`. Disabled by default. |
+| `payload.finished_game_deletion_authority` | `number` | No | Actors allowed to delete a finished game when deletion is enabled: `0` for the server administrator only (default), `1` for server and group administrators, `2` for them and the creator of the game. Values other than `0`, `1` or `2` are refused. |
 | `payload.server_password` | `string` | No | Sets the new general server password. |
 | `payload.hidden` | `boolean` | No | Defines whether the server is hidden on the network. |
 | `payload.persistence_enabled` | `boolean` | No | Activates/deactivates persistence at runtime. Enabling uses the startup format (JSON by default) and save path; both are recorded in the save file for the next start. |
@@ -4974,6 +5053,7 @@ This table groups together all the notifications sent by the server, classified 
 | `GROUP_GAME_REMOVED` | Informs clients that a game has just been removed from a group. | Customers subscribed to the group |
 | `GROUP_GAME_UPDATED` | Informs clients that part of a group has changed state or visible properties. | Customers subscribed to the group |
 | `GAME_EVENT` | Notifies participants of an action performed by one of them or by the server. | Customers connected to the game |
+| `GAME_DELETED` | Informs clients that a finished game has been deleted from the server. | All connected clients |
 | `GAME_STATE_CHANGED` | Informs clients that the global or custom state of the game has been changed. | Customers connected to the game |
 | `GAME_TURN_CHANGED` | Notifies connected clients that a new round has started and identifies the active player. | Customers connected to the game |
 | `GAME_FACTORY_UPDATED` | Informs the clients preparing a player creation form that the values already taken in the game have changed. | Sessions subscribed to the player factory of the game (see `GAME_FACTORY_GET`) |
@@ -4995,8 +5075,9 @@ This table groups together all the error codes defined in the protocol, classifi
 | `FACTORY_TEMPLATE_NOT_FOUND` | The specified factory template does not exist. | `GAME_CREATE_RESPONSE`, `GROUP_CREATE_RESPONSE`, `GROUP_FACTORY_SET_RESPONSE`, `FACTORY_TEMPLATE_GET_RESPONSE`, `FACTORY_TEMPLATE_UPDATE_RESPONSE`, `FACTORY_TEMPLATE_DELETE_RESPONSE` |
 | `GAME_ALREADY_STARTED` | The game has already started (or no longer accepts players). | `GAME_JOIN_RESPONSE`, `GAME_FACTORY_JOIN_RESPONSE`, `GAME_CONTROL_RESPONSE` |
 | `GAME_FINISHED` | The game is already over. | `GAME_PLAYER_ORDER_RESPONSE` |
+| `GAME_NOT_FINISHED` | The game is not finished; it cannot be deleted. | `GAME_DELETE_RESPONSE` |
 | `GAME_FULL` | The maximum number of players or observers has been reached. | `GAME_JOIN_RESPONSE`, `GAME_FACTORY_JOIN_RESPONSE` |
-| `GAME_NOT_FOUND` | The specified part does not exist. | `GAME_JOIN_RESPONSE`, `GAME_FACTORY_GET_RESPONSE`, `GAME_FACTORY_JOIN_RESPONSE`, `GAME_LEAVE_RESPONSE`, `GAME_CONTROL_RESPONSE`, `GAME_PLAYER_ORDER_RESPONSE`, `GAME_ACTION_RESPONSE`, `GAME_NEXT_TURN_RESPONSE`, `GROUP_ADD_GAME_RESPONSE`, `GAME_KICK_RESPONSE`, `GAME_PARTICIPANTS_LIST_RESPONSE` |
+| `GAME_NOT_FOUND` | The specified part does not exist. | `GAME_JOIN_RESPONSE`, `GAME_FACTORY_GET_RESPONSE`, `GAME_FACTORY_JOIN_RESPONSE`, `GAME_LEAVE_RESPONSE`, `GAME_CONTROL_RESPONSE`, `GAME_PLAYER_ORDER_RESPONSE`, `GAME_ACTION_RESPONSE`, `GAME_NEXT_TURN_RESPONSE`, `GROUP_ADD_GAME_RESPONSE`, `GAME_KICK_RESPONSE`, `GAME_PARTICIPANTS_LIST_RESPONSE`, `GAME_DELETE_RESPONSE` |
 | `GAME_NOT_STARTED` | The part is not in the state required for the action. | `GAME_CONTROL_RESPONSE` |
 | `GAME_NOT_TURN_BASED` | The game is not configured for turn-based play. | `GAME_PLAYER_ORDER_RESPONSE`, `GAME_NEXT_TURN_RESPONSE` |
 | `GAME_PAUSED` | The action is refused because the game is paused. | `GAME_ACTION_RESPONSE` |

@@ -1,6 +1,7 @@
 import asyncio
 import json
 import struct
+import uuid
 
 import bcrypt
 import pytest
@@ -1471,12 +1472,12 @@ def test_protocol_info_is_available_at_open_level():
     assert response["type"] == "PROTOCOL_INFO_RESPONSE"
     assert response["payload"]["success"] is True
     assert response["payload"]["version"] == 2
-    assert response["payload"]["revision"] == "2.1"
+    assert response["payload"]["revision"] == "2.2"
     assert response["payload"]["features"] == ["player_factory", "game_factory"]
 
 
 def test_discovery_response_announces_the_revision():
-    assert GameServer().build_discovery_response()["revision"] == "2.1"
+    assert GameServer().build_discovery_response()["revision"] == "2.2"
 
 
 def test_player_create_with_static_and_dynamic_attributes():
@@ -1950,3 +1951,215 @@ def test_persistence_on_change_saves_after_disconnection(tmp_path, save_format):
             await server.stop()
 
     asyncio.run(exercise())
+
+
+# ---------------------------------------------------------------------------
+# Deletion of finished games
+# ---------------------------------------------------------------------------
+def _make_finished_game(server, creator=None):
+    """Creates a finished game through the protocol, with one player."""
+    creator = creator or _make_named_session(server, f"creator-{uuid.uuid4().hex[:8]}")
+    name = f"Deleter-{uuid.uuid4().hex[:8]}"
+    _dispatch(server, creator, "PLAYER_CREATE", {"name": name, "is_default": True})
+    game_id = _dispatch(server, creator, "GAME_CREATE", {"name": "Finished"})["payload"][
+        "game_id"
+    ]
+    joined = _dispatch(
+        server, creator, "GAME_JOIN", {"game_id": game_id, "role": "PLAYER"}
+    )
+    assert joined["payload"]["success"] is True
+    started = _dispatch(
+        server, creator, "GAME_CONTROL", {"game_id": game_id, "action": "START"}
+    )
+    assert started["payload"]["success"] is True
+    stopped = _dispatch(
+        server, creator, "GAME_CONTROL", {"game_id": game_id, "action": "STOP"}
+    )
+    assert stopped["payload"]["success"] is True
+    return creator, game_id
+
+
+def _allow_deletion(server, admin, authority=0):
+    return _dispatch(
+        server,
+        admin,
+        "SERVER_CONFIG_SET",
+        {
+            "finished_game_deletion_allowed": True,
+            "finished_game_deletion_authority": authority,
+        },
+    )
+
+
+def test_finished_game_deletion_is_disabled_by_default():
+    server = GameServer()
+    admin = _make_named_session(server, "admin", AccessLevel.ADMIN)
+    config = _dispatch(server, admin, "SERVER_CONFIG_GET")["payload"]["config"]
+    assert config["finished_game_deletion_allowed"] is False
+    assert config["finished_game_deletion_authority"] == 0
+
+    _, game_id = _make_finished_game(server)
+    refused = _dispatch(server, admin, "GAME_DELETE", {"game_id": game_id})
+    assert refused["payload"]["success"] is False
+    assert refused["payload"]["error_code"] == "INSUFFICIENT_PERMISSIONS"
+    assert game_id in server._games
+
+
+def test_finished_game_deletion_setting_is_validated_and_exposed():
+    server = GameServer()
+    admin = _make_named_session(server, "admin", AccessLevel.ADMIN)
+
+    updated = _allow_deletion(server, admin, authority=2)
+    assert updated["payload"]["success"] is True
+    assert "finished_game_deletion_allowed" in updated["payload"]["updated_fields"]
+    assert "finished_game_deletion_authority" in updated["payload"]["updated_fields"]
+    config = _dispatch(server, admin, "SERVER_CONFIG_GET")["payload"]["config"]
+    assert config["finished_game_deletion_allowed"] is True
+    assert config["finished_game_deletion_authority"] == 2
+
+    for value in ("2", True, -1, 3):
+        refused = _dispatch(
+            server,
+            admin,
+            "SERVER_CONFIG_SET",
+            {"finished_game_deletion_authority": value},
+        )
+        assert refused["payload"]["success"] is False
+        assert refused["payload"]["error_code"] == "INVALID_DATA"
+    assert server.finished_game_deletion_authority == 2
+
+    for value in ("yes", 1):
+        refused = _dispatch(
+            server,
+            admin,
+            "SERVER_CONFIG_SET",
+            {"finished_game_deletion_allowed": value},
+        )
+        assert refused["payload"]["success"] is False
+        assert refused["payload"]["error_code"] == "INVALID_DATA"
+
+
+def test_finished_game_deletion_setting_survives_a_restart(tmp_path):
+    path = tmp_path / "deletion.json"
+    server = GameServer(persistence_path=path, persistence_mode=SaveFormat.JSON)
+    admin = _make_named_session(server, "admin", AccessLevel.ADMIN)
+    assert _allow_deletion(server, admin, authority=2)["payload"]["success"] is True
+
+    restarted = GameServer(persistence_path=path, persistence_mode=SaveFormat.JSON)
+    restarted._load_persistence()
+    assert restarted.finished_game_deletion_allowed is True
+    assert restarted.finished_game_deletion_authority == 2
+
+
+def test_only_a_finished_game_can_be_deleted():
+    server = GameServer()
+    admin = _make_named_session(server, "admin", AccessLevel.ADMIN)
+    _allow_deletion(server, admin)
+    pending_id = _dispatch(server, admin, "GAME_CREATE", {"name": "Pending"})["payload"][
+        "game_id"
+    ]
+
+    refused = _dispatch(server, admin, "GAME_DELETE", {"game_id": pending_id})
+    assert refused["payload"]["success"] is False
+    assert refused["payload"]["error_code"] == "GAME_NOT_FINISHED"
+    assert pending_id in server._games
+
+    missing = _dispatch(server, admin, "GAME_DELETE", {"game_id": "unknown"})
+    assert missing["payload"]["error_code"] == "GAME_NOT_FOUND"
+
+
+def test_server_admin_may_delete_a_finished_game_when_allowed():
+    server = GameServer()
+    admin = _make_named_session(server, "admin", AccessLevel.ADMIN)
+    creator, game_id = _make_finished_game(server)
+    _allow_deletion(server, admin)
+
+    deleted = _dispatch(server, admin, "GAME_DELETE", {"game_id": game_id})
+    assert deleted["type"] == "GAME_DELETE_RESPONSE"
+    assert deleted["payload"]["success"] is True
+    assert game_id not in server._games
+    assert game_id not in server._game_roles
+    assert game_id not in server._game_creator_session
+    assert creator.joined_games == set()
+
+
+def test_group_admin_may_delete_a_finished_game_of_its_group():
+    server = GameServer()
+    admin = _make_named_session(server, "admin", AccessLevel.ADMIN)
+    creator, game_id = _make_finished_game(server)
+    group = GameGroup("Administered")
+    other_group = GameGroup("Other")
+    server._groups[group.ID] = group
+    server._groups[other_group.ID] = other_group
+    group.add_game(server._games[game_id])
+    username = f"group_admin_{uuid.uuid4().hex[:8]}"
+    account = User(username, "secret")
+    account.groups_id.append(group.ID)
+    server._users[username] = account
+    other_account = User(f"other_{uuid.uuid4().hex[:8]}", "secret")
+    other_account.groups_id.append(other_group.ID)
+    server._users[other_account.username] = other_account
+    try:
+        _allow_deletion(server, admin, authority=1)
+
+        wrong_admin = _make_named_session(server, "wrong", AccessLevel.GROUP_ADMIN)
+        wrong_admin.user = other_account
+        refused = _dispatch(server, wrong_admin, "GAME_DELETE", {"game_id": game_id})
+        assert refused["payload"]["error_code"] == "INSUFFICIENT_PERMISSIONS"
+
+        refused = _dispatch(server, creator, "GAME_DELETE", {"game_id": game_id})
+        assert refused["payload"]["error_code"] == "INSUFFICIENT_PERMISSIONS"
+
+        right_admin = _make_named_session(server, "right", AccessLevel.GROUP_ADMIN)
+        right_admin.user = account
+        assert (
+            _dispatch(server, right_admin, "GAME_DELETE", {"game_id": game_id})[
+                "payload"
+            ]["success"]
+            is True
+        )
+        assert game_id not in group.games
+    finally:
+        User._existing_usernames.discard(username)
+        User._existing_usernames.discard(other_account.username)
+
+
+def test_creator_may_delete_its_finished_game_at_the_base_level():
+    server = GameServer()
+    admin = _make_named_session(server, "admin", AccessLevel.ADMIN)
+    creator, game_id = _make_finished_game(server)
+    _allow_deletion(server, admin, authority=2)
+
+    other = _make_named_session(server, "other", AccessLevel.BASE)
+    refused = _dispatch(server, other, "GAME_DELETE", {"game_id": game_id})
+    assert refused["payload"]["error_code"] == "INSUFFICIENT_PERMISSIONS"
+
+    deleted = _dispatch(server, creator, "GAME_DELETE", {"game_id": game_id})
+    assert deleted["payload"]["success"] is True
+    assert game_id not in server._games
+
+
+def test_deleting_a_grouped_game_notifies_the_group_and_updates_the_factory():
+    server = GameServer()
+    admin = _make_named_session(server, "admin", AccessLevel.ADMIN)
+    _, game_id = _make_finished_game(server)
+    group = GameGroup("Notified")
+    server._groups[group.ID] = group
+    group.add_game(server._games[game_id])
+    subscriber = _make_named_session(server, "subscriber")
+    subscriber.subscribed_groups.add(group.ID)
+    _allow_deletion(server, admin)
+
+    assert (
+        _dispatch(server, admin, "GAME_DELETE", {"game_id": game_id})["payload"][
+            "success"
+        ]
+        is True
+    )
+    messages = _decode_messages(subscriber.writer.buffer)
+    assert any(
+        message.get("type") == "GROUP_GAME_REMOVED"
+        and message["payload"]["game_id"] == game_id
+        for message in messages
+    )
+    assert any(message.get("type") == "GAME_DELETED" for message in messages)

@@ -66,6 +66,7 @@ NOTIFICATION_TYPES = frozenset(
         "GROUP_GAME_REMOVED",
         "GROUP_GAME_UPDATED",
         "GAME_EVENT",
+        "GAME_DELETED",
         "GAME_STATE_CHANGED",
         "GAME_TURN_CHANGED",
         "GAME_FACTORY_UPDATED",
@@ -888,6 +889,20 @@ class GameClient:
         arguments.update({key: value for key, value in optional.items() if value is not None})
         payload = self.send_request("GAME_CREATE", **arguments)
         return payload.get("game_id", "")
+
+    def delete_game(self, game_id: str) -> Dict[str, Any]:
+        """Deletes a finished game from the server.
+
+        The server only accepts the request when the deletion of finished
+        games is enabled and the connected actor is authorized to do it.
+
+        Args:
+            game_id (str): The ID of the finished game to delete.
+
+        Returns:
+            Dict[str, Any]: The ``GAME_DELETE_RESPONSE`` payload.
+        """
+        return self.send_request("GAME_DELETE", game_id=game_id)
 
     # ------------------------------------------------------------------ #
     # Player factories

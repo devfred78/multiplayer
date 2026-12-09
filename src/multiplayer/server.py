@@ -75,9 +75,21 @@ logger = logging.getLogger(__name__)
 # Protocol-wide constants. The major version is sent in every message, while
 # the revision and the optional features are announced by the server.
 PROTOCOL_VERSION = 2
-PROTOCOL_REVISION = "2.1"
+PROTOCOL_REVISION = "2.2"
 PROTOCOL_FEATURES: Tuple[str, ...] = ("player_factory", "game_factory")
 SERVICE_NAME = "multiplayer_server"
+
+# Values taken by ``finished_game_deletion_authority``: once the deletion of
+# finished games is allowed, these levels designate the actors who may perform
+# it. The levels are cumulative: each one includes the previous ones.
+FINISHED_GAME_DELETION_SERVER_ADMIN = 0
+FINISHED_GAME_DELETION_GROUP_ADMIN = 1
+FINISHED_GAME_DELETION_CREATOR = 2
+FINISHED_GAME_DELETION_AUTHORITIES = (
+    FINISHED_GAME_DELETION_SERVER_ADMIN,
+    FINISHED_GAME_DELETION_GROUP_ADMIN,
+    FINISHED_GAME_DELETION_CREATOR,
+)
 LENGTH_HEADER_SIZE = 4
 
 # Default network configuration values.
@@ -316,6 +328,7 @@ class GameServer:
         "GAME_JOIN": AccessLevel.BASE,
         "GAME_LEAVE": AccessLevel.BASE,
         "GAME_CONTROL": AccessLevel.BASE,
+        "GAME_DELETE": AccessLevel.BASE,
         "GAME_PLAYER_ORDER": AccessLevel.BASE,
         "GAME_ACTION": AccessLevel.BASE,
         "GAME_STATE_SET": AccessLevel.BASE,
@@ -370,6 +383,7 @@ class GameServer:
         "GAME_JOIN": "GAME_JOIN_RESPONSE",
         "GAME_LEAVE": "GAME_LEAVE_RESPONSE",
         "GAME_CONTROL": "GAME_CONTROL_RESPONSE",
+        "GAME_DELETE": "GAME_DELETE_RESPONSE",
         "GAME_PLAYER_ORDER": "GAME_PLAYER_ORDER_RESPONSE",
         "GAME_ACTION": "GAME_ACTION_RESPONSE",
         "GAME_STATE_SET": "GAME_STATE_SET_RESPONSE",
@@ -416,6 +430,7 @@ class GameServer:
         "GAME_JOIN",
         "GAME_LEAVE",
         "GAME_CONTROL",
+        "GAME_DELETE",
         "GAME_PLAYER_ORDER",
         "GAME_NEXT_TURN",
         "GAME_KICK",
@@ -523,6 +538,12 @@ class GameServer:
         self.unauthenticated_player_join_allowed: bool = True
         self.unauthenticated_observer_join_allowed: bool = True
         self.participants_visible_to_all: bool = False
+        # Deletion of finished games is disabled by default. When it is
+        # allowed, the authority decides which actors may delete them: the
+        # server administrator alone, the administrators of the group of the
+        # game, and finally the creator of the game.
+        self.finished_game_deletion_allowed: bool = False
+        self.finished_game_deletion_authority: int = FINISHED_GAME_DELETION_SERVER_ADMIN
         self.hidden: bool = False
         # When enabled, every change to a serialized object is saved at once.
         self.persistence_on_change: bool = False
@@ -905,11 +926,19 @@ class GameServer:
                 "unauthenticated_player_join_allowed",
                 "unauthenticated_observer_join_allowed",
                 "participants_visible_to_all",
+                "finished_game_deletion_allowed",
                 "hidden",
                 "persistence_on_change",
             ):
                 if isinstance(config.get(field), bool):
                     setattr(self, field, config[field])
+            authority = config.get("finished_game_deletion_authority")
+            if (
+                isinstance(authority, int)
+                and not isinstance(authority, bool)
+                and authority in FINISHED_GAME_DELETION_AUTHORITIES
+            ):
+                self.finished_game_deletion_authority = authority
             if (
                 isinstance(config.get("persistence_periodicity"), int)
                 and not isinstance(config.get("persistence_periodicity"), bool)
@@ -1046,6 +1075,8 @@ class GameServer:
                 "unauthenticated_player_join_allowed": self.unauthenticated_player_join_allowed,
                 "unauthenticated_observer_join_allowed": self.unauthenticated_observer_join_allowed,
                 "participants_visible_to_all": self.participants_visible_to_all,
+                "finished_game_deletion_allowed": self.finished_game_deletion_allowed,
+                "finished_game_deletion_authority": self.finished_game_deletion_authority,
                 "hidden": self.hidden,
                 "persistence_on_change": self.persistence_on_change,
                 "persistence_periodicity": self.persistence_periodicity,
@@ -2794,6 +2825,118 @@ class GameServer:
             return any(gid in managed for gid in self._groups_of_game(game_id))
         return False
 
+    def _can_delete_finished_game(self, session: ClientSession, game_id: str) -> bool:
+        """Checks whether a session may delete a finished game.
+
+        Deletion must first be enabled by the
+        ``finished_game_deletion_allowed`` setting. The authority setting then
+        designates the actors: the server administrator alone by default, the
+        administrators of the group holding the game as well, and finally the
+        creator of the game. A group administrator only administers the groups
+        assigned to its user; a creator is recognized from its session or its
+        account, including at the ``BASE`` level.
+
+        Args:
+            session (ClientSession): The originating session.
+            game_id (str): The game ID concerned.
+
+        Returns:
+            bool: ``True`` when the session is allowed to delete the game.
+        """
+        if not self.finished_game_deletion_allowed:
+            return False
+        if session.access_level >= AccessLevel.ADMIN:
+            return True
+        authority = self.finished_game_deletion_authority
+        if (
+            authority >= FINISHED_GAME_DELETION_GROUP_ADMIN
+            and session.access_level >= AccessLevel.GROUP_ADMIN
+            and session.user is not None
+        ):
+            managed = set(session.user.groups_id)
+            if any(gid in managed for gid in self._groups_of_game(game_id)):
+                return True
+        return (
+            authority >= FINISHED_GAME_DELETION_CREATOR
+            and self._is_game_creator(session, game_id)
+        )
+
+    async def _handle_game_delete(
+        self, session: ClientSession, payload: Dict[str, Any]
+    ) -> Tuple[str, Dict[str, Any]]:
+        """Handles a ``GAME_DELETE`` request (deletion of a finished game).
+
+        Only a finished game can be deleted, and only when the server allows
+        it and the session belongs to an authorized actor. The game is then
+        removed from the server and from its groups, together with the data
+        attached to it. Clients are notified so they refresh their lists.
+
+        Args:
+            session (ClientSession): The originating session.
+            payload (Dict[str, Any]): The request payload.
+
+        Returns:
+            Tuple[str, Dict[str, Any]]: The response type and payload.
+        """
+        game = self._games.get(payload.get("game_id"))
+        if game is None:
+            return "GAME_DELETE_RESPONSE", {
+                "success": False,
+                "error_code": "GAME_NOT_FOUND",
+                "message": "Game not found.",
+            }
+        if game.game_state is not GameState.FINISHED:
+            return "GAME_DELETE_RESPONSE", {
+                "success": False,
+                "error_code": "GAME_NOT_FINISHED",
+                "message": "Only finished games can be deleted.",
+            }
+        if not self._can_delete_finished_game(session, game.ID):
+            return "GAME_DELETE_RESPONSE", {
+                "success": False,
+                "error_code": "INSUFFICIENT_PERMISSIONS",
+                "message": "Cannot delete this finished game.",
+            }
+
+        group_ids = self._groups_of_game(game.ID)
+        for group_id in group_ids:
+            self._groups[group_id].remove_game(game.ID)
+        self._games.pop(game.ID, None)
+        self._game_roles.pop(game.ID, None)
+        self._game_creator_session.pop(game.ID, None)
+        self._game_creator_user.pop(game.ID, None)
+        self._unsubscribe_factory(game.ID)
+        for client in self._sessions.values():
+            client.joined_games.discard(game.ID)
+
+        for group_id in group_ids:
+            await self._notify_game_creation_factory_update(group_id)
+            await self._broadcast_group(
+                group_id,
+                {
+                    "type": "GROUP_GAME_REMOVED",
+                    "version": PROTOCOL_VERSION,
+                    "payload": {
+                        "group_id": group_id,
+                        "game_id": game.ID,
+                        "game_name": game.name,
+                    },
+                },
+            )
+        await self._broadcast(
+            set(self._sessions),
+            {
+                "type": "GAME_DELETED",
+                "version": PROTOCOL_VERSION,
+                "payload": {"game_id": game.ID, "game_name": game.name},
+            },
+        )
+        self._audit("GAME_DELETE", session, game.ID)
+        return "GAME_DELETE_RESPONSE", {
+            "success": True,
+            "message": "Game deleted successfully",
+        }
+
     async def _handle_game_player_order(
         self, session: ClientSession, payload: Dict[str, Any]
     ) -> Tuple[str, Dict[str, Any]]:
@@ -4226,6 +4369,8 @@ class GameServer:
                 "unauthenticated_player_join_allowed": self.unauthenticated_player_join_allowed,
                 "unauthenticated_observer_join_allowed": self.unauthenticated_observer_join_allowed,
                 "participants_visible_to_all": self.participants_visible_to_all,
+                "finished_game_deletion_allowed": self.finished_game_deletion_allowed,
+                "finished_game_deletion_authority": self.finished_game_deletion_authority,
                 "hidden": self.hidden,
                 "persistence_enabled": self.persistence_enabled,
                 "persistence_on_change": self.persistence_on_change,
@@ -4322,6 +4467,30 @@ class GameServer:
                 }
             self.participants_visible_to_all = value
             updated.append("participants_visible_to_all")
+        if "finished_game_deletion_allowed" in payload:
+            value = payload["finished_game_deletion_allowed"]
+            if not isinstance(value, bool):
+                return "SERVER_CONFIG_SET_RESPONSE", {
+                    "success": False,
+                    "error_code": "INVALID_DATA",
+                    "message": "finished_game_deletion_allowed must be a boolean.",
+                }
+            self.finished_game_deletion_allowed = value
+            updated.append("finished_game_deletion_allowed")
+        if "finished_game_deletion_authority" in payload:
+            value = payload["finished_game_deletion_authority"]
+            if (
+                not isinstance(value, int)
+                or isinstance(value, bool)
+                or value not in FINISHED_GAME_DELETION_AUTHORITIES
+            ):
+                return "SERVER_CONFIG_SET_RESPONSE", {
+                    "success": False,
+                    "error_code": "INVALID_DATA",
+                    "message": "finished_game_deletion_authority must be 0, 1 or 2.",
+                }
+            self.finished_game_deletion_authority = value
+            updated.append("finished_game_deletion_authority")
         if "hidden" in payload:
             value = payload["hidden"]
             if not isinstance(value, bool):

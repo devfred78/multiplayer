@@ -164,6 +164,19 @@ def test_delete_game_sends_the_request(monkeypatch):
     assert seen == [("GAME_DELETE", {"game_id": "game-id"})]
 
 
+def test_delete_pending_game_sends_the_request(monkeypatch):
+    client = GameClient()
+    seen = []
+
+    def record(command, **kwargs):
+        seen.append((command, kwargs))
+        return {"success": True}
+
+    monkeypatch.setattr(client, "send_request", record)
+    assert client.delete_pending_game("game-id") == {"success": True}
+    assert seen == [("GAME_DELETE_PENDING", {"game_id": "game-id"})]
+
+
 def test_game_deleted_is_a_notification():
     from multiplayer.client import NOTIFICATION_TYPES
 
@@ -362,7 +375,7 @@ def test_connect_retrieves_the_protocol_revision(server):
     assert client.server_revision is None and client.server_features == ()
     client.connect()
     try:
-        assert client.server_revision == "2.2"
+        assert client.server_revision == "2.3"
         assert client.server_features == ("player_factory", "game_factory")
     finally:
         client.disconnect()

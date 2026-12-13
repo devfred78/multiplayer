@@ -904,6 +904,20 @@ class GameClient:
         """
         return self.send_request("GAME_DELETE", game_id=game_id)
 
+    def delete_pending_game(self, game_id: str) -> Dict[str, Any]:
+        """Deletes a game that has not started yet from the server.
+
+        The server only accepts the request when the deletion of pending
+        games is enabled and the connected actor is authorized to do it.
+
+        Args:
+            game_id (str): The ID of the pending game to delete.
+
+        Returns:
+            Dict[str, Any]: The ``GAME_DELETE_PENDING_RESPONSE`` payload.
+        """
+        return self.send_request("GAME_DELETE_PENDING", game_id=game_id)
+
     # ------------------------------------------------------------------ #
     # Player factories
     # ------------------------------------------------------------------ #

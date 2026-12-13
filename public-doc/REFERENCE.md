@@ -365,7 +365,7 @@ Save files produced before templates or game factories were introduced remain re
 ### GameServer
 `multiplayer.server.GameServer(host, port, unencrypted_port, password, name, use_tls, tls_self_signed, tls_domain, tls_cert_path, tls_key_path, discoverable, multicast_group, multicast_port, persistence_mode, persistence_path, persistence_periodicity, garbage_collection_periodicity)`
 
-Manages the server side of the multiplayer protocol (version 2, revision 2.2, features
+Manages the server side of the multiplayer protocol (version 2, revision 2.3, features
 `player_factory` and `game_factory`). It handles client connections, authentication, game
 state distribution, and holds registries of player and game factory templates
 (`FACTORY_TEMPLATE_*` requests with the `factory_type` field, persisted with the other
@@ -373,7 +373,10 @@ server data). Groups can be equipped with a game factory (`GROUP_FACTORY_GET`,
 `GROUP_FACTORY_SET`), and games can be created from it with `GAME_CREATE.game_factory_values`.
 Sessions preparing such a form receive `GAME_CREATION_FACTORY_UPDATED` notifications. When
 `finished_game_deletion_allowed` is enabled, a finished game can be deleted with
-`GAME_DELETE` by the actors designated by `finished_game_deletion_authority`.
+`GAME_DELETE` by the actors designated by `finished_game_deletion_authority`. In the same
+way, when `pending_game_deletion_allowed` is enabled, a game which has not started yet can
+be deleted with `GAME_DELETE_PENDING` by the actors designated by
+`pending_game_deletion_authority`.
 
 **Parameters:**
 
@@ -406,6 +409,8 @@ Sessions preparing such a form receive `GAME_CREATION_FACTORY_UPDATED` notificat
 | `persistence_on_change` | `bool` | When `True`, the persistent data is saved immediately after every change to a serialized object (admin-configurable via `SERVER_CONFIG_SET`, effective only when persistence is enabled). | Yes |
 | `finished_game_deletion_allowed` | `bool` | Whether finished games may be deleted with `GAME_DELETE` (`False` by default); admin-configurable via `SERVER_CONFIG_SET`. | Yes |
 | `finished_game_deletion_authority` | `int` | Who may delete a finished game when deletion is allowed: `0` server administrator only, `1` server and group administrators, `2` those administrators and the creator of the game. | Yes |
+| `pending_game_deletion_allowed` | `bool` | Whether games which have not started may be deleted with `GAME_DELETE_PENDING` (`False` by default); admin-configurable via `SERVER_CONFIG_SET`. | Yes |
+| `pending_game_deletion_authority` | `int` | Who may delete a game which has not started when deletion is allowed: same values as `finished_game_deletion_authority`. | Yes |
 
 **Methods:**
 
@@ -458,6 +463,7 @@ Client side for connecting to and communicating with a `GameServer`.
 | `update_player` | Renames a player of the session and/or empties its `static_state` and `dynamic_state` (refused while the player takes part in a game). | `player_id (str)`, `name (str\|None = None)`, `reset_state (bool = False)` |
 | `create_game` | Creates a game, optionally with a player factory built from a server template and/or values from the game factory of a group; returns its ID. | `name (str)`, `min_players`, `max_players`, `max_observers`, `turn_based`, `password`, `group_id`, `group_password`, `factory_template_id`, `game_factory_values (dict\|None)`, `attributes` |
 | `delete_game` | Deletes a finished game (when the server allows it and the actor is authorized). | `game_id (str)` |
+| `delete_pending_game` | Deletes a game which has not started yet (when the server allows it and the actor is authorized). | `game_id (str)` |
 | `list_factory_templates` / `get_factory_template` | Lists / details the factory templates of the server. | `factory_type (str\|None = None)` / `template_id (str)`, `factory_type (str\|None = None)` |
 | `create_factory_template` / `update_factory_template` / `delete_factory_template` | Manages the factory templates (admin only); pass `factory_type="game_factory"` for game factory templates. | `name`, `options`, `factory_type` / `template_id`, `name`, `options`, `factory_type` / `template_id`, `factory_type` |
 | `list_game_factory_templates` / `get_game_factory_template` | Lists / details the game factory templates of the server (requires the `game_factory` feature). | - / `template_id (str)` |

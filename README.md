@@ -39,7 +39,7 @@ pip install multiplayer
 Alternatively, you can install it by downloading the `.whl` file from the [Releases](https://github.com/devfred78/multiplayer/releases) section of the GitHub repository:
 
 ```bash
-pip install multiplayer-3.2.0-py3-none-any.whl
+pip install multiplayer-3.3.0-py3-none-any.whl
 ```
 
 ## Quick Start

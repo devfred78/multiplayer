@@ -17,6 +17,7 @@ import os
 import sqlite3
 import tempfile
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -605,6 +606,10 @@ class Save:
         or an interruption therefore leaves the previous save intact instead of
         truncating it.
 
+        On Windows, replacing the target file may fail transiently when another
+        process (such as an antivirus scanner) briefly holds it open, so the
+        replacement is retried a few times before giving up.
+
         Raises:
             SaveError: If the data cannot be written.
         """
@@ -621,8 +626,15 @@ class Save:
                 json.dump(content, handle, indent=2)
                 handle.flush()
                 os.fsync(handle.fileno())
-            os.replace(temporary_path, self.file_path)
-            temporary_path = None
+            for attempt in range(5):
+                try:
+                    os.replace(temporary_path, self.file_path)
+                    temporary_path = None
+                    break
+                except PermissionError:
+                    if attempt == 4:
+                        raise
+                    time.sleep(0.05 * (2**attempt))
         except OSError as exc:
             logger.exception("Failed to write JSON save file.")
             raise SaveError(f"Cannot write save file: {self.file_path}") from exc

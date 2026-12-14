@@ -1,4 +1,5 @@
 import json
+import os
 import uuid
 
 import pytest
@@ -40,6 +41,32 @@ def test_flush_json_replaces_the_file_without_temporary_leftovers(tmp_path):
 
     content = json.loads(file_path.read_text(encoding="utf-8"))
     assert content["__server_config__"]["marker"] == "second"
+    assert [path.name for path in tmp_path.iterdir()] == ["save.json"]
+
+
+def test_flush_json_retries_when_replace_is_temporarily_denied(tmp_path, monkeypatch):
+    """A transient Windows file lock does not break the JSON save."""
+    file_path = tmp_path / "save.json"
+    save = Save(file_path, SaveFormat.JSON)
+    save.save_server_config({"marker": "value"})
+
+    real_replace = os.replace
+    attempts = {"count": 0}
+
+    def flaky_replace(source, destination):
+        attempts["count"] += 1
+        if attempts["count"] < 3:
+            raise PermissionError("locked")
+        return real_replace(source, destination)
+
+    monkeypatch.setattr("multiplayer.save.os.replace", flaky_replace)
+    monkeypatch.setattr("multiplayer.save.time.sleep", lambda _: None)
+
+    save.flush()
+
+    content = json.loads(file_path.read_text(encoding="utf-8"))
+    assert content["__server_config__"]["marker"] == "value"
+    assert attempts["count"] == 3
     assert [path.name for path in tmp_path.iterdir()] == ["save.json"]
 
 

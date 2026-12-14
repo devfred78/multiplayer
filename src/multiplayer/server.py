@@ -331,7 +331,7 @@ class GameServer:
         "USER_UPDATE": AccessLevel.PLAYER,
         "USER_DELETE": AccessLevel.ADMIN,
         "USER_LIST": AccessLevel.PLAYER,
-        "USER_LIST_ALL": AccessLevel.ADMIN,
+        "USER_LIST_ALL": AccessLevel.BASE,
         "PLAYER_LIST_ALL": AccessLevel.ADMIN,
         "GAME_CREATE": AccessLevel.BASE,
         "GAME_LIST": AccessLevel.BASE,
@@ -2259,7 +2259,7 @@ class GameServer:
     def _handle_user_list_all(
         self, session: ClientSession, payload: Dict[str, Any]
     ) -> Tuple[str, Dict[str, Any]]:
-        """Handles a ``USER_LIST_ALL`` request (admin: every account).
+        """Handles a ``USER_LIST_ALL`` request (every account).
 
         Args:
             session (ClientSession): The originating session.

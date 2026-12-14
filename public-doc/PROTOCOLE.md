@@ -4102,7 +4102,7 @@ This section describes messages reserved for administrators for overall server, 
 | User accounts | Create an account | `USER_CREATE` | `ADMIN` or `BASE` depending on the target role | Global |
 | User accounts | Edit an account | `USER_UPDATE` | `ADMIN` | Global |
 | User accounts | Delete an account | `USER_DELETE` | `ADMIN` | Global |
-| User accounts | List all accounts | `USER_LIST_ALL` | `ADMIN` | Global |
+| User accounts | List all accounts | `USER_LIST_ALL` | `BASE` | Global |
 | Players | List all players | `PLAYER_LIST_ALL` | `ADMIN` | Global |
 | Parts | List the participants of a game | `GAME_PARTICIPANTS_LIST` | `ADMIN`, `GROUP_ADMIN` of the group, `BASE` (creator), or `BASE` when `participants_visible_to_all` is enabled | By game or by group |
 | Parts | Exclude a player or observer | `GAME_KICK` | `ADMIN` | Overall or by group |
@@ -4793,9 +4793,10 @@ Allows you to modify user accounts.
 **Direction:** Client → Server  
 **Transport:** TCP  
 **Encoding:** JSON UTF-8  
-**Minimum access level:** `ADMIN`
+**Minimum access level:** `BASE`
 
-Retrieves the list of all user accounts registered on the server.
+Retrieves the list of all user accounts registered on the server, including
+their role and the groups they administer.
 
 #### Example
 ```json

@@ -13,7 +13,7 @@ except ImportError:
     msgpack = None
     _MSGPACK_AVAILABLE = False
 
-from multiplayer import GameState, SaveFormat
+from multiplayer import GameState, SaveFormat, UserRole
 from multiplayer.game import User, Game, GameGroup
 from multiplayer.save import Save
 from multiplayer.server import (
@@ -1344,6 +1344,40 @@ def test_user_update_ignores_the_former_player_fields():
         assert server._players == {}
     finally:
         User._existing_usernames.discard("renamed_user")
+
+
+def test_any_connected_client_can_list_all_accounts():
+    """A client at the base access level reads every account and its groups."""
+    server = GameServer()
+    username = "listed_account"
+    try:
+        user = _register_user(server, username)
+        user.role = UserRole.GROUP_ADMIN
+        user.groups_id.append("group-1")
+
+        guest, _ = _make_session(server, level=AccessLevel.BASE)
+        listed = _dispatch(server, guest, "USER_LIST_ALL")
+
+        assert listed["payload"]["success"] is True
+        assert listed["payload"]["users"] == [
+            {
+                "username": username,
+                "role": "GROUP_ADMIN",
+                "managed_groups": ["group-1"],
+            }
+        ]
+    finally:
+        User._existing_usernames.discard(username)
+
+
+def test_an_unauthenticated_client_cannot_list_all_accounts():
+    """A client which did not pass the server password is still refused."""
+    server = GameServer(password="secret")
+    session, _ = _make_session(server, level=AccessLevel.OPEN)
+
+    refused = _dispatch(server, session, "USER_LIST_ALL")
+
+    assert refused["payload"]["error_code"] == "INSUFFICIENT_PERMISSIONS"
 
 
 def test_user_create_ignores_attributes_and_creates_no_player():

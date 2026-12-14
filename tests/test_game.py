@@ -1,15 +1,23 @@
 import gc
 
-import pytest
 import bcrypt
-from multiplayer.game import Player, User, Game, GameGroup
-from multiplayer import UserRole, GameState, ParameterFamily
+import pytest
+
+from multiplayer import GameState, ParameterFamily, UserRole
 from multiplayer.exceptions import (
-    UserAlreadyExistsError, PasswordError, GameIsFullError, 
-    GameAlreadyStartedError, GameIsFinishedError, NotEnoughPlayersError,
-    PlayerNotFoundError, PlayerNotFoundInGameError,
-    GameNotFoundError, GameNotFoundInGroupError
+    GameAlreadyStartedError,
+    GameIsFinishedError,
+    GameIsFullError,
+    GameNotFoundError,
+    GameNotFoundInGroupError,
+    NotEnoughPlayersError,
+    PasswordError,
+    PlayerNotFoundError,
+    PlayerNotFoundInGameError,
+    UserAlreadyExistsError,
 )
+from multiplayer.game import Game, GameGroup, Player, User
+
 
 def test_player_creation():
     p = Player("Alice", score=(ParameterFamily.DYNAMIC, 10), team=(ParameterFamily.STATIC, "Blue"))
@@ -23,7 +31,7 @@ def test_user_creation():
     assert u.username == "bob"
     assert u.email == "bob@example.com"
     assert u.role == UserRole.PLAYER
-    assert bcrypt.checkpw("password123".encode(), u.hash.encode())
+    assert bcrypt.checkpw(b"password123", u.hash.encode())
     assert u.players_id == []
 
 def test_user_players_id_is_mutable_but_read_only():

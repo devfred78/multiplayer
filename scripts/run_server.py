@@ -15,8 +15,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from multiplayer import SaveFormat  # noqa: E402
-from multiplayer.server import (  # noqa: E402
+from multiplayer import SaveFormat  # noqa: E402, RUF100
+from multiplayer.server import (  # noqa: E402, RUF100
     DEFAULT_GC_PERIODICITY,
     DEFAULT_HOST,
     DEFAULT_MULTICAST_GROUP,

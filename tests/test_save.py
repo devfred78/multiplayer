@@ -3,10 +3,10 @@ import uuid
 
 import pytest
 
-from multiplayer import UserRole, GameState, ParameterFamily, SaveFormat
-from multiplayer.game import Player, User, Game, GameGroup
-from multiplayer.save import Save
+from multiplayer import GameState, ParameterFamily, SaveFormat, UserRole
 from multiplayer.exceptions import SaveError
+from multiplayer.game import Game, GameGroup, Player, User
+from multiplayer.save import Save
 
 
 def _unique_username() -> str:

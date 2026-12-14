@@ -14,15 +14,15 @@ except ImportError:
     _MSGPACK_AVAILABLE = False
 
 from multiplayer import GameState, SaveFormat, UserRole
-from multiplayer.game import User, Game, GameGroup
+from multiplayer.game import Game, GameGroup, User
 from multiplayer.save import Save
 from multiplayer.server import (
     DEFAULT_PERSISTENCE_PERIODICITY,
+    PROTOCOL_VERSION,
+    SERVICE_NAME,
     AccessLevel,
     ClientSession,
     GameServer,
-    PROTOCOL_VERSION,
-    SERVICE_NAME,
 )
 
 
@@ -217,7 +217,7 @@ def test_changing_server_password_disconnects_all_clients():
     admin_session, admin_writer = _make_session(server, level=AccessLevel.ADMIN)
     admin_session.session_id = "admin-session"
     server._sessions[admin_session.session_id] = server._sessions.pop("session-test")
-    client_session, client_writer = _make_session(server, level=AccessLevel.BASE)
+    _, client_writer = _make_session(server, level=AccessLevel.BASE)
 
     response = _dispatch(
         server, admin_session, "SERVER_CONFIG_SET", {"server_password": "new-secret"}
@@ -235,7 +235,7 @@ def test_changing_server_name_disconnects_all_clients():
     admin_session, admin_writer = _make_session(server, level=AccessLevel.ADMIN)
     admin_session.session_id = "admin-name-session"
     server._sessions[admin_session.session_id] = server._sessions.pop("session-test")
-    client_session, client_writer = _make_session(server, level=AccessLevel.BASE)
+    _, client_writer = _make_session(server, level=AccessLevel.BASE)
 
     response = _dispatch(
         server, admin_session, "SERVER_CONFIG_SET", {"name": "New name"}

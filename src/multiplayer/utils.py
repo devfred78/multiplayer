@@ -1,10 +1,10 @@
 """Utility functions for name suggestions."""
-import random
 import csv
+import random
 from pathlib import Path
-from typing import List, Dict, Any
+from typing import Any
 
-_CATEGORIES: Dict[str, Dict[str, Any]] = {}
+_CATEGORIES: dict[str, dict[str, Any]] = {}
 
 def _load_default_categories() -> None:
     data_dir = Path(__file__).parent / "data"
@@ -21,7 +21,7 @@ def _load_default_categories() -> None:
         if path.exists():
             register_name_category(cat, path, "player")
 
-def register_name_category(category_name: str, data: List[str] | str | Path, category_type: str) -> None:
+def register_name_category(category_name: str, data: list[str] | str | Path, category_type: str) -> None:
     """Registers a new name category for suggestions.
 
     Args:
@@ -30,7 +30,7 @@ def register_name_category(category_name: str, data: List[str] | str | Path, cat
             (one name per line, or the first column of the CSV).
         category_type (str): Either "game" or "player".
     """
-    names: List[str] = []
+    names: list[str] = []
     if isinstance(data, (str, Path)):
         path = Path(data)
         if path.exists():
@@ -44,7 +44,7 @@ def register_name_category(category_name: str, data: List[str] | str | Path, cat
         names = [str(n).strip() for n in data]
     
     # Normalize: unique and non-empty
-    names = sorted(list(set(n for n in names if n)))
+    names = sorted({n for n in names if n})
     
     _CATEGORIES[category_name] = {
         "type": category_type,
@@ -65,7 +65,7 @@ def unregister_name_category(category_name: str) -> bool:
         return True
     return False
 
-def get_available_categories(category_type: str = "all") -> List[str]:
+def get_available_categories(category_type: str = "all") -> list[str]:
     """Returns available categories for a given type."""
     if category_type == "all":
         return list(_CATEGORIES.keys())

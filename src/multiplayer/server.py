@@ -21,22 +21,23 @@ import ssl
 import struct
 import time
 import uuid
+from contextlib import suppress
 from enum import IntEnum
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, ClassVar
 
 import bcrypt
 
-from . import GameState, UserRole, SaveFormat
+from . import GameState, SaveFormat, UserRole
 from .exceptions import (
     GameAlreadyStartedError,
+    GameFactoryNotDefinedError,
     GameIsFinishedError,
     GameIsFullError,
     GameNotFoundInGroupError,
     GameNotPausedError,
     GameNotStartedError,
     GameNotTurnBasedError,
-    GameFactoryNotDefinedError,
     GroupHasGamesError,
     InvalidOptionValueError,
     LackingOptionError,
@@ -76,7 +77,7 @@ logger = logging.getLogger(__name__)
 # the revision and the optional features are announced by the server.
 PROTOCOL_VERSION = 2
 PROTOCOL_REVISION = "2.3"
-PROTOCOL_FEATURES: Tuple[str, ...] = ("player_factory", "game_factory")
+PROTOCOL_FEATURES: tuple[str, ...] = ("player_factory", "game_factory")
 SERVICE_NAME = "multiplayer_server"
 
 # Values taken by ``finished_game_deletion_authority``: once the deletion of
@@ -132,14 +133,14 @@ class AccessLevel(IntEnum):
 
 
 # Mapping between a user role and the access level granted on authentication.
-_ROLE_TO_ACCESS: Dict[UserRole, AccessLevel] = {
+_ROLE_TO_ACCESS: dict[UserRole, AccessLevel] = {
     UserRole.PLAYER: AccessLevel.PLAYER,
     UserRole.GROUP_ADMIN: AccessLevel.GROUP_ADMIN,
     UserRole.SERVER_ADMIN: AccessLevel.ADMIN,
 }
 
 
-def _check_password(plain: Optional[str], hashed: Optional[str]) -> bool:
+def _check_password(plain: str | None, hashed: str | None) -> bool:
     """Verifies a plain-text password against a bcrypt hash.
 
     Args:
@@ -191,17 +192,17 @@ class ClientSession:
         self.session_id: str = session_id
         self.peername: Any = peername
         self.access_level: AccessLevel = AccessLevel.OPEN
-        self.user: Optional[User] = None
-        self.players: Dict[str, Player] = {}
-        self._writer: "asyncio.StreamWriter" = writer
-        self._default_player_id: Optional[str] = None
-        self.subscribed_groups: Set[str] = set()
-        self.authorized_groups: Set[str] = set()
-        self.joined_games: Set[str] = set()
+        self.user: User | None = None
+        self.players: dict[str, Player] = {}
+        self._writer: asyncio.StreamWriter = writer
+        self._default_player_id: str | None = None
+        self.subscribed_groups: set[str] = set()
+        self.authorized_groups: set[str] = set()
+        self.joined_games: set[str] = set()
         # ID of the game whose player factory the session is subscribed to.
-        self.factory_game_id: Optional[str] = None
+        self.factory_game_id: str | None = None
         # ID of the group whose game factory the session is subscribed to.
-        self.factory_group_id: Optional[str] = None
+        self.factory_group_id: str | None = None
 
     @property
     def writer(self) -> "asyncio.StreamWriter":
@@ -212,7 +213,7 @@ class ClientSession:
         """
         return self._writer
 
-    def set_default_player(self, player_id: Optional[str]) -> None:
+    def set_default_player(self, player_id: str | None) -> None:
         """Designates a session player as the default one.
 
         Args:
@@ -221,7 +222,7 @@ class ClientSession:
         """
         self._default_player_id = player_id
 
-    def resolve_default_player_id(self) -> Optional[str]:
+    def resolve_default_player_id(self) -> str | None:
         """Resolves the active default player for the session.
 
         The default player is the last session player designated as such. It
@@ -235,7 +236,7 @@ class ClientSession:
             return self._default_player_id
         return None
 
-    def detach_players(self, player_ids: Set[str]) -> None:
+    def detach_players(self, player_ids: set[str]) -> None:
         """Detaches players from the session.
 
         The players are not deleted: they are only no longer reachable from
@@ -260,8 +261,8 @@ class _DiscoveryProtocol(asyncio.DatagramProtocol):
         Args:
             server (GameServer): The owning server used to build responses.
         """
-        self._server: "GameServer" = server
-        self._transport: Optional[asyncio.DatagramTransport] = None
+        self._server: GameServer = server
+        self._transport: asyncio.DatagramTransport | None = None
 
     def connection_made(self, transport: asyncio.BaseTransport) -> None:
         """Stores the datagram transport once the endpoint is ready.
@@ -271,7 +272,7 @@ class _DiscoveryProtocol(asyncio.DatagramProtocol):
         """
         self._transport = transport  # type: ignore[assignment]
 
-    def datagram_received(self, data: bytes, addr: Tuple[str, int]) -> None:
+    def datagram_received(self, data: bytes, addr: tuple[str, int]) -> None:
         """Handles an incoming discovery datagram.
 
         Invalid or unsolicited datagrams are silently ignored, as mandated by
@@ -319,7 +320,7 @@ class GameServer:
     """
 
     # Minimal access level required for each request type.
-    _MIN_ACCESS: Dict[str, AccessLevel] = {
+    _MIN_ACCESS: ClassVar[dict[str, AccessLevel]] = {
         "PROTOCOL_INFO": AccessLevel.OPEN,
         "SERVER_AUTH": AccessLevel.OPEN,
         "PLAYER_CREATE": AccessLevel.BASE,
@@ -375,7 +376,7 @@ class GameServer:
     }
 
     # Mapping between a request type and the type used for its response.
-    _RESPONSE_TYPES: Dict[str, str] = {
+    _RESPONSE_TYPES: ClassVar[dict[str, str]] = {
         "PROTOCOL_INFO": "PROTOCOL_INFO_RESPONSE",
         "SERVER_AUTH": "AUTH_RESPONSE",
         "USER_LOGIN": "AUTH_RESPONSE",
@@ -464,19 +465,19 @@ class GameServer:
         self,
         host: str = DEFAULT_HOST,
         port: int = DEFAULT_PORT,
-        unencrypted_port: Optional[int] = None,
-        password: Optional[str] = None,
+        unencrypted_port: int | None = None,
+        password: str | None = None,
         name: str = "",
         use_tls: bool = False,
         tls_self_signed: bool = False,
         tls_domain: str = DEFAULT_TLS_DOMAIN,
-        tls_cert_path: Optional[Path] = None,
-        tls_key_path: Optional[Path] = None,
+        tls_cert_path: Path | None = None,
+        tls_key_path: Path | None = None,
         discoverable: bool = False,
         multicast_group: str = DEFAULT_MULTICAST_GROUP,
         multicast_port: int = DEFAULT_MULTICAST_PORT,
-        persistence_mode: Optional[SaveFormat] = None,
-        persistence_path: Optional[Path] = None,
+        persistence_mode: SaveFormat | None = None,
+        persistence_path: Path | None = None,
         persistence_periodicity: int = DEFAULT_PERSISTENCE_PERIODICITY,
         garbage_collection_periodicity: int = DEFAULT_GC_PERIODICITY,
     ):
@@ -530,20 +531,20 @@ class GameServer:
 
         self.host: str = host
         self.port: int = port
-        self.unencrypted_port: Optional[int] = unencrypted_port
+        self.unencrypted_port: int | None = unencrypted_port
         self.name: str = name
         self.use_tls: bool = use_tls
         self.tls_self_signed: bool = tls_self_signed
         self.tls_domain: str = tls_domain
-        self.tls_cert_path: Optional[Path] = Path(tls_cert_path) if tls_cert_path else None
-        self.tls_key_path: Optional[Path] = Path(tls_key_path) if tls_key_path else None
+        self.tls_cert_path: Path | None = Path(tls_cert_path) if tls_cert_path else None
+        self.tls_key_path: Path | None = Path(tls_key_path) if tls_key_path else None
         self.discoverable: bool = discoverable
         self.multicast_group: str = multicast_group
         self.multicast_port: int = multicast_port
         self.garbage_collection_periodicity: int = garbage_collection_periodicity
         self.persistence_periodicity: int = persistence_periodicity
 
-        self._server_hash: Optional[str] = (
+        self._server_hash: str | None = (
             bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode() if password else None
         )
         self.user_registration_enabled: bool = True
@@ -566,9 +567,9 @@ class GameServer:
         self.persistence_on_change: bool = False
 
         # Persistence configuration.
-        self.persistence_mode: Optional[SaveFormat] = persistence_mode
+        self.persistence_mode: SaveFormat | None = persistence_mode
         if persistence_mode is None:
-            self.persistence_path: Optional[Path] = (
+            self.persistence_path: Path | None = (
                 Path(persistence_path) if persistence_path else None
             )
         elif persistence_path is not None:
@@ -577,23 +578,23 @@ class GameServer:
             self.persistence_path = DEFAULT_SQLITE_PERSISTENCE_PATH
         else:
             self.persistence_path = DEFAULT_JSON_PERSISTENCE_PATH
-        self._save: Optional[Save] = None
+        self._save: Save | None = None
         # Format used if persistence is enabled later through SERVER_CONFIG_SET.
         # A server started without persistence defaults to JSON.
         self._persistence_format: SaveFormat = persistence_mode or SaveFormat.JSON
 
         # Domain registries shared by all sessions.
-        self._users: Dict[str, User] = {}
-        self._games: Dict[str, Game] = {}
-        self._groups: Dict[str, GameGroup] = {}
-        self._players: Dict[str, Player] = {}
-        self._factory_templates: Dict[str, PlayerFactoryTemplate] = {}
-        self._game_factory_templates: Dict[str, GameFactoryTemplate] = {}
-        self._game_custom_state: Dict[str, Dict[str, Any]] = {}
-        self._game_roles: Dict[str, Dict[str, str]] = {}
-        self._game_creator_session: Dict[str, str] = {}
-        self._game_creator_user: Dict[str, str] = {}
-        self._audit_log: List[Dict[str, Any]] = []
+        self._users: dict[str, User] = {}
+        self._games: dict[str, Game] = {}
+        self._groups: dict[str, GameGroup] = {}
+        self._players: dict[str, Player] = {}
+        self._factory_templates: dict[str, PlayerFactoryTemplate] = {}
+        self._game_factory_templates: dict[str, GameFactoryTemplate] = {}
+        self._game_custom_state: dict[str, dict[str, Any]] = {}
+        self._game_roles: dict[str, dict[str, str]] = {}
+        self._game_creator_session: dict[str, str] = {}
+        self._game_creator_user: dict[str, str] = {}
+        self._audit_log: list[dict[str, Any]] = []
 
         # Suspends the automatic saves during bulk operations (shutdown,
         # configuration updates and persistence loading) that already save or
@@ -601,12 +602,12 @@ class GameServer:
         self._autosave_suspended: bool = False
 
         # Runtime state.
-        self._sessions: Dict[str, ClientSession] = {}
-        self._tcp_server: Optional[asyncio.AbstractServer] = None
-        self._unencrypted_server: Optional[asyncio.AbstractServer] = None
-        self._discovery_transport: Optional[asyncio.DatagramTransport] = None
-        self._gc_task: Optional[asyncio.Task] = None
-        self._persistence_task: Optional[asyncio.Task] = None
+        self._sessions: dict[str, ClientSession] = {}
+        self._tcp_server: asyncio.AbstractServer | None = None
+        self._unencrypted_server: asyncio.AbstractServer | None = None
+        self._discovery_transport: asyncio.DatagramTransport | None = None
+        self._gc_task: asyncio.Task | None = None
+        self._persistence_task: asyncio.Task | None = None
         self._running: bool = False
         self._start_time: float = 0.0
         self._actual_port: int = port
@@ -631,7 +632,7 @@ class GameServer:
         """
         return self.persistence_mode is not None
 
-    def build_discovery_response(self) -> Dict[str, Any]:
+    def build_discovery_response(self) -> dict[str, Any]:
         """Builds the discovery response advertised on the local network.
 
         Returns:
@@ -786,7 +787,7 @@ class GameServer:
             raise ValueError(f"Cannot load TLS material: {exc}") from exc
         return context
 
-    def _generate_self_signed_cert(self) -> Tuple[Path, Path]:
+    def _generate_self_signed_cert(self) -> tuple[Path, Path]:
         """Generates a self-signed certificate and its private key.
 
         Returns:
@@ -894,7 +895,7 @@ class GameServer:
         startup. An explicit constructor configuration always takes precedence,
         and a save file without those fields is left untouched.
         """
-        candidates: list[Tuple[Path, SaveFormat]] = []
+        candidates: list[tuple[Path, SaveFormat]] = []
         if self.persistence_path is not None:
             candidates.append((self.persistence_path, self._persistence_format))
         else:
@@ -1008,9 +1009,9 @@ class GameServer:
         """
         persistent_ids = self._persistent_player_ids()
         for game in self._games.values():
-            roles: Dict[str, str] = {}
-            players: List[str] = []
-            observers: List[str] = []
+            roles: dict[str, str] = {}
+            players: list[str] = []
+            observers: list[str] = []
             for saved_ids, kept, role in (
                 (game.players, players, "PLAYER"),
                 (game.observers, observers, "OBSERVER"),
@@ -1043,7 +1044,7 @@ class GameServer:
             if game_id not in self._games:
                 group.remove_game(game_id)
 
-    def _group_games(self, group: GameGroup) -> List[Game]:
+    def _group_games(self, group: GameGroup) -> list[Game]:
         """Returns the games of a group known by the server, in group order.
 
         Args:
@@ -1055,7 +1056,7 @@ class GameServer:
         return [self._games[game_id] for game_id in group.games if game_id in self._games]
 
     def _save_persistence(
-        self, overrides: Optional[Dict[str, Any]] = None
+        self, overrides: dict[str, Any] | None = None
     ) -> None:
         """Persists the in-memory domain objects when persistence is enabled.
 
@@ -1092,7 +1093,7 @@ class GameServer:
             for player in self._players.values():
                 if player.ID in persistent_ids:
                     self._save.save(player)
-            config: Dict[str, Any] = {
+            config: dict[str, Any] = {
                 "name": self.name,
                 "user_registration_enabled": self.user_registration_enabled,
                 "orphan_games_allowed": self.orphan_games_allowed,
@@ -1143,7 +1144,7 @@ class GameServer:
     # Serialization and framing
     # ------------------------------------------------------------------ #
     @staticmethod
-    def _encode_message(message: Dict[str, Any], binary: bool) -> bytes:
+    def _encode_message(message: dict[str, Any], binary: bool) -> bytes:
         """Serializes and frames a message for TCP transmission.
 
         Args:
@@ -1160,7 +1161,7 @@ class GameServer:
         return struct.pack(">I", len(body)) + body
 
     @staticmethod
-    def _decode_body(body: bytes) -> Dict[str, Any]:
+    def _decode_body(body: bytes) -> dict[str, Any]:
         """Deserializes a received message body.
 
         The serialization format is detected automatically: JSON is attempted
@@ -1185,10 +1186,11 @@ class GameServer:
             except Exception as exc:  # pragma: no cover - defensive
                 raise ValueError("Cannot decode message body.") from exc
         if not isinstance(message, dict):
-            raise ValueError("Message is not a JSON/MessagePack object.")
+            # Keep the documented ValueError contract for malformed payloads.
+            raise ValueError("Message is not a JSON/MessagePack object.")  # noqa: TRY004
         return message
 
-    async def _read_message(self, reader: "asyncio.StreamReader") -> Optional[Dict[str, Any]]:
+    async def _read_message(self, reader: "asyncio.StreamReader") -> dict[str, Any] | None:
         """Reads a single length-prefixed message from a TCP stream.
 
         Args:
@@ -1244,7 +1246,7 @@ class GameServer:
             self._sessions.pop(session.session_id, None)
             logger.info("Client disconnected: %s", peername)
 
-    async def _dispatch(self, session: ClientSession, message: Dict[str, Any]) -> None:
+    async def _dispatch(self, session: ClientSession, message: dict[str, Any]) -> None:
         """Validates and routes an incoming request to its handler.
 
         Args:
@@ -1322,7 +1324,7 @@ class GameServer:
         await self._send(session, self._make_response(resp_type, resp_payload, request_id))
 
     @staticmethod
-    async def _call_handler(handler: Any, session: ClientSession, payload: Dict[str, Any]) -> Any:
+    async def _call_handler(handler: Any, session: ClientSession, payload: dict[str, Any]) -> Any:
         """Invokes a handler, awaiting it if it is a coroutine.
 
         Args:
@@ -1340,8 +1342,8 @@ class GameServer:
 
     @staticmethod
     def _make_response(
-        response_type: str, payload: Dict[str, Any], request_id: Optional[str] = None
-    ) -> Dict[str, Any]:
+        response_type: str, payload: dict[str, Any], request_id: str | None = None
+    ) -> dict[str, Any]:
         """Builds a protocol response message.
 
         Args:
@@ -1352,7 +1354,7 @@ class GameServer:
         Returns:
             Dict[str, Any]: The complete response message.
         """
-        message: Dict[str, Any] = {
+        message: dict[str, Any] = {
             "type": response_type,
             "version": PROTOCOL_VERSION,
             "payload": payload,
@@ -1366,8 +1368,8 @@ class GameServer:
         response_type: str,
         error_code: str,
         message: str,
-        request_id: Optional[str] = None,
-    ) -> Dict[str, Any]:
+        request_id: str | None = None,
+    ) -> dict[str, Any]:
         """Builds a protocol error response message.
 
         Args:
@@ -1386,7 +1388,7 @@ class GameServer:
         )
 
     async def _send(
-        self, session: ClientSession, message: Dict[str, Any], binary: bool = False
+        self, session: ClientSession, message: dict[str, Any], binary: bool = False
     ) -> None:
         """Sends a framed message to a single client.
 
@@ -1412,10 +1414,8 @@ class GameServer:
             self._remove_session_players_from_game(session, game_id)
         session.factory_game_id = None
         session.factory_group_id = None
-        try:
+        with suppress(Exception):  # pragma: no cover - defensive
             session.writer.close()
-        except Exception:  # pragma: no cover - defensive
-            pass
         # The departed guest players have been removed from the participants of
         # their games: those lists are part of the saved data.
         self._maybe_autosave()
@@ -1455,7 +1455,7 @@ class GameServer:
         if player_left:
             self._schedule_factory_update(game_id)
 
-    def _persistent_player_ids(self) -> Set[str]:
+    def _persistent_player_ids(self) -> set[str]:
         """Returns the IDs of the players listed by a user account.
 
         Returns:
@@ -1467,7 +1467,7 @@ class GameServer:
             for player_id in user.players_id
         }
 
-    def _remove_player_from_games(self, player_id: str) -> Set[str]:
+    def _remove_player_from_games(self, player_id: str) -> set[str]:
         """Removes a player from every game it takes part in.
 
         Args:
@@ -1477,7 +1477,7 @@ class GameServer:
             Set[str]: The IDs of the games the player left as a player (not as
             an observer).
         """
-        left: Set[str] = set()
+        left: set[str] = set()
         for game_id, roles in self._game_roles.items():
             role = roles.pop(player_id, None)
             game = self._games.get(game_id)
@@ -1497,7 +1497,7 @@ class GameServer:
     # Broadcasting and notifications
     # ------------------------------------------------------------------ #
     async def _broadcast(
-        self, session_ids: Set[str], message: Dict[str, Any], binary: bool = True
+        self, session_ids: set[str], message: dict[str, Any], binary: bool = True
     ) -> None:
         """Sends a notification to a set of sessions.
 
@@ -1511,7 +1511,7 @@ class GameServer:
             if session is not None:
                 await self._send(session, message, binary=binary)
 
-    async def _broadcast_group(self, group_id: str, message: Dict[str, Any]) -> None:
+    async def _broadcast_group(self, group_id: str, message: dict[str, Any]) -> None:
         """Sends a notification to every client subscribed to a group.
 
         Args:
@@ -1525,7 +1525,7 @@ class GameServer:
         }
         await self._broadcast(targets, message)
 
-    async def _broadcast_game(self, game_id: str, message: Dict[str, Any]) -> None:
+    async def _broadcast_game(self, game_id: str, message: dict[str, Any]) -> None:
         """Sends a notification to every client participating in a game.
 
         Args:
@@ -1548,7 +1548,7 @@ class GameServer:
         }
         await self._broadcast(set(self._sessions), message)
 
-    def _factory_exclusions(self, game: Game) -> List[Dict[str, Any]]:
+    def _factory_exclusions(self, game: Game) -> list[dict[str, Any]]:
         """Computes the exclusions of the unique options of a game factory.
 
         Args:
@@ -1613,7 +1613,7 @@ class GameServer:
             if session.factory_game_id == game_id:
                 session.factory_game_id = None
 
-    def _game_creation_factory_exclusions(self, group: GameGroup) -> List[Dict[str, Any]]:
+    def _game_creation_factory_exclusions(self, group: GameGroup) -> list[dict[str, Any]]:
         """Computes the exclusions of the unique options of a group game factory.
 
         Args:
@@ -1708,7 +1708,7 @@ class GameServer:
         ``players_id`` list of the user accounts. The finished games keep their
         participants, so that their results remain available.
         """
-        states: Dict[str, List[GameState]] = {}
+        states: dict[str, list[GameState]] = {}
         for game_id, roles in self._game_roles.items():
             game = self._games.get(game_id)
             if game is None:
@@ -1744,8 +1744,8 @@ class GameServer:
     # Connection and access handlers
     # ------------------------------------------------------------------ #
     def _handle_protocol_info(
-        self, session: ClientSession, payload: Dict[str, Any]
-    ) -> Tuple[str, Dict[str, Any]]:
+        self, session: ClientSession, payload: dict[str, Any]
+    ) -> tuple[str, dict[str, Any]]:
         """Handles a ``PROTOCOL_INFO`` request (version, revision and features).
 
         Args:
@@ -1764,8 +1764,8 @@ class GameServer:
         }
 
     def _handle_server_auth(
-        self, session: ClientSession, payload: Dict[str, Any]
-    ) -> Tuple[str, Dict[str, Any]]:
+        self, session: ClientSession, payload: dict[str, Any]
+    ) -> tuple[str, dict[str, Any]]:
         """Handles a ``SERVER_AUTH`` request (server password presentation).
 
         Args:
@@ -1791,8 +1791,8 @@ class GameServer:
         }
 
     def _handle_user_login(
-        self, session: ClientSession, payload: Dict[str, Any]
-    ) -> Tuple[str, Dict[str, Any]]:
+        self, session: ClientSession, payload: dict[str, Any]
+    ) -> tuple[str, dict[str, Any]]:
         """Handles a ``USER_LOGIN`` request (user authentication).
 
         Args:
@@ -1851,8 +1851,8 @@ class GameServer:
         }
 
     def _handle_user_logout(
-        self, session: ClientSession, payload: Dict[str, Any]
-    ) -> Tuple[str, Dict[str, Any]]:
+        self, session: ClientSession, payload: dict[str, Any]
+    ) -> tuple[str, dict[str, Any]]:
         """Handles a ``USER_LOGOUT`` request.
 
         Args:
@@ -1887,8 +1887,8 @@ class GameServer:
     # Player handlers
     # ------------------------------------------------------------------ #
     def _handle_player_create(
-        self, session: ClientSession, payload: Dict[str, Any]
-    ) -> Tuple[str, Dict[str, Any]]:
+        self, session: ClientSession, payload: dict[str, Any]
+    ) -> tuple[str, dict[str, Any]]:
         """Handles a ``PLAYER_CREATE`` request (session player creation).
 
         Args:
@@ -1906,7 +1906,7 @@ class GameServer:
                 "message": "Invalid player name.",
             }
         is_default = payload.get("is_default")
-        sections: Dict[str, Dict[str, Any]] = {}
+        sections: dict[str, dict[str, Any]] = {}
         for field in ("static_attributes", "dynamic_attributes", "attributes"):
             value = payload.get(field)
             if value is not None and not isinstance(value, dict):
@@ -1942,8 +1942,8 @@ class GameServer:
         }
 
     def _handle_player_list(
-        self, session: ClientSession, payload: Dict[str, Any]
-    ) -> Tuple[str, Dict[str, Any]]:
+        self, session: ClientSession, payload: dict[str, Any]
+    ) -> tuple[str, dict[str, Any]]:
         """Handles a ``PLAYER_LIST`` request (list of the session players).
 
         Args:
@@ -1961,8 +1961,8 @@ class GameServer:
         return "PLAYER_LIST_RESPONSE", {"success": True, "players": players}
 
     def _handle_player_update(
-        self, session: ClientSession, payload: Dict[str, Any]
-    ) -> Tuple[str, Dict[str, Any]]:
+        self, session: ClientSession, payload: dict[str, Any]
+    ) -> tuple[str, dict[str, Any]]:
         """Handles a ``PLAYER_UPDATE`` request (update a session player).
 
         The request renames the player, empties its ``static_state`` and
@@ -2015,8 +2015,8 @@ class GameServer:
         }
 
     def _handle_player_list_all(
-        self, session: ClientSession, payload: Dict[str, Any]
-    ) -> Tuple[str, Dict[str, Any]]:
+        self, session: ClientSession, payload: dict[str, Any]
+    ) -> tuple[str, dict[str, Any]]:
         """Handles a ``PLAYER_LIST_ALL`` request (admin: every player).
 
         Args:
@@ -2027,7 +2027,7 @@ class GameServer:
             Tuple[str, Dict[str, Any]]: The response type and payload.
         """
         persistent_ids = self._persistent_player_ids()
-        connected_ids: Set[str] = set()
+        connected_ids: set[str] = set()
         for client in self._sessions.values():
             connected_ids.update(client.players)
         players = []
@@ -2043,7 +2043,7 @@ class GameServer:
             )
         return "PLAYER_LIST_ALL_RESPONSE", {"success": True, "players": players}
 
-    def _games_summary_for_player(self, player_id: str) -> List[Dict[str, Any]]:
+    def _games_summary_for_player(self, player_id: str) -> list[dict[str, Any]]:
         """Builds the per-game summary for a given player.
 
         Args:
@@ -2066,8 +2066,8 @@ class GameServer:
     # User management handlers
     # ------------------------------------------------------------------ #
     def _handle_user_create(
-        self, session: ClientSession, payload: Dict[str, Any]
-    ) -> Tuple[str, Dict[str, Any]]:
+        self, session: ClientSession, payload: dict[str, Any]
+    ) -> tuple[str, dict[str, Any]]:
         """Handles a ``USER_CREATE`` request (account creation).
 
         Args:
@@ -2127,8 +2127,8 @@ class GameServer:
         }
 
     def _handle_user_update(
-        self, session: ClientSession, payload: Dict[str, Any]
-    ) -> Tuple[str, Dict[str, Any]]:
+        self, session: ClientSession, payload: dict[str, Any]
+    ) -> tuple[str, dict[str, Any]]:
         """Handles a ``USER_UPDATE`` request (account modification).
 
         Args:
@@ -2187,8 +2187,8 @@ class GameServer:
         }
 
     async def _handle_user_delete(
-        self, session: ClientSession, payload: Dict[str, Any]
-    ) -> Tuple[str, Dict[str, Any]]:
+        self, session: ClientSession, payload: dict[str, Any]
+    ) -> tuple[str, dict[str, Any]]:
         """Handles a ``USER_DELETE`` request (account deletion).
 
         Args:
@@ -2216,7 +2216,7 @@ class GameServer:
         # The players of an account outlive its connections in their games, so
         # they must leave them with the account.
         account_players = set(user.players_id)
-        left_games: Set[str] = set()
+        left_games: set[str] = set()
         for player_id in account_players:
             self._players.pop(player_id, None)
             left_games.update(self._remove_player_from_games(player_id))
@@ -2236,8 +2236,8 @@ class GameServer:
         }
 
     def _handle_user_list(
-        self, session: ClientSession, payload: Dict[str, Any]
-    ) -> Tuple[str, Dict[str, Any]]:
+        self, session: ClientSession, payload: dict[str, Any]
+    ) -> tuple[str, dict[str, Any]]:
         """Handles a ``USER_LIST`` request (connected users).
 
         Args:
@@ -2247,7 +2247,7 @@ class GameServer:
         Returns:
             Tuple[str, Dict[str, Any]]: The response type and payload.
         """
-        seen: Set[str] = set()
+        seen: set[str] = set()
         users = []
         for client in self._sessions.values():
             if client.user is None or client.user.username in seen:
@@ -2257,8 +2257,8 @@ class GameServer:
         return "USER_LIST_RESPONSE", {"success": True, "users": users}
 
     def _handle_user_list_all(
-        self, session: ClientSession, payload: Dict[str, Any]
-    ) -> Tuple[str, Dict[str, Any]]:
+        self, session: ClientSession, payload: dict[str, Any]
+    ) -> tuple[str, dict[str, Any]]:
         """Handles a ``USER_LIST_ALL`` request (every account).
 
         Args:
@@ -2281,7 +2281,7 @@ class GameServer:
     # ------------------------------------------------------------------ #
     # Game helpers
     # ------------------------------------------------------------------ #
-    def _game_summary(self, game: Game) -> Dict[str, Any]:
+    def _game_summary(self, game: Game) -> dict[str, Any]:
         """Builds the public summary of a game.
 
         Args:
@@ -2304,8 +2304,8 @@ class GameServer:
         }
 
     def _resolve_player(
-        self, session: ClientSession, player_id: Optional[str]
-    ) -> Optional[Player]:
+        self, session: ClientSession, player_id: str | None
+    ) -> Player | None:
         """Resolves the player object targeted by a request.
 
         Args:
@@ -2322,7 +2322,7 @@ class GameServer:
             return None
         return self._players.get(player_id)
 
-    def _groups_of_game(self, game_id: str) -> List[str]:
+    def _groups_of_game(self, game_id: str) -> list[str]:
         """Returns the IDs of the groups that contain a given game.
 
         Args:
@@ -2337,7 +2337,7 @@ class GameServer:
             if game_id in group.games
         ]
 
-    async def _notify_game_update(self, game: Game, changed_fields: List[str]) -> None:
+    async def _notify_game_update(self, game: Game, changed_fields: list[str]) -> None:
         """Notifies group subscribers that a game summary changed.
 
         Args:
@@ -2362,8 +2362,8 @@ class GameServer:
     # Game handlers
     # ------------------------------------------------------------------ #
     async def _handle_game_create(
-        self, session: ClientSession, payload: Dict[str, Any]
-    ) -> Tuple[str, Dict[str, Any]]:
+        self, session: ClientSession, payload: dict[str, Any]
+    ) -> tuple[str, dict[str, Any]]:
         """Handles a ``GAME_CREATE`` request.
 
         Args:
@@ -2503,8 +2503,8 @@ class GameServer:
         }
 
     def _handle_game_list(
-        self, session: ClientSession, payload: Dict[str, Any]
-    ) -> Tuple[str, Dict[str, Any]]:
+        self, session: ClientSession, payload: dict[str, Any]
+    ) -> tuple[str, dict[str, Any]]:
         """Handles a ``GAME_LIST`` request.
 
         Args:
@@ -2537,8 +2537,8 @@ class GameServer:
         return "GAME_LIST_RESPONSE", {"success": True, "games": games}
 
     def _handle_game_participants_list(
-        self, session: ClientSession, payload: Dict[str, Any]
-    ) -> Tuple[str, Dict[str, Any]]:
+        self, session: ClientSession, payload: dict[str, Any]
+    ) -> tuple[str, dict[str, Any]]:
         """Handles a ``GAME_PARTICIPANTS_LIST`` request.
 
         The participants of a game are visible to every client when the
@@ -2606,8 +2606,8 @@ class GameServer:
         return creator is not None and session.user is not None and session.user.username == creator
 
     async def _handle_game_join(
-        self, session: ClientSession, payload: Dict[str, Any]
-    ) -> Tuple[str, Dict[str, Any]]:
+        self, session: ClientSession, payload: dict[str, Any]
+    ) -> tuple[str, dict[str, Any]]:
         """Handles a ``GAME_JOIN`` request (join as player or observer).
 
         Args:
@@ -2626,13 +2626,12 @@ class GameServer:
             }
         group_password = payload.get("group_password")
         for group in self._groups.values():
-            if game.ID in group.games:
-                if not self._authorize_group(session, group, group_password):
-                    return "GAME_JOIN_RESPONSE", {
-                        "success": False,
-                        "error_code": "INVALID_GROUP_PASSWORD",
-                        "message": "Invalid group password.",
-                    }
+            if game.ID in group.games and not self._authorize_group(session, group, group_password):
+                return "GAME_JOIN_RESPONSE", {
+                    "success": False,
+                    "error_code": "INVALID_GROUP_PASSWORD",
+                    "message": "Invalid group password.",
+                }
         role = payload.get("role")
         if role not in ("PLAYER", "OBSERVER"):
             return "GAME_JOIN_RESPONSE", {
@@ -2708,8 +2707,8 @@ class GameServer:
         return "GAME_JOIN_RESPONSE", {"success": True, "message": "Joined game successfully"}
 
     async def _handle_game_leave(
-        self, session: ClientSession, payload: Dict[str, Any]
-    ) -> Tuple[str, Dict[str, Any]]:
+        self, session: ClientSession, payload: dict[str, Any]
+    ) -> tuple[str, dict[str, Any]]:
         """Handles a ``GAME_LEAVE`` request.
 
         Args:
@@ -2757,8 +2756,8 @@ class GameServer:
         return "GAME_LEAVE_RESPONSE", {"success": True, "message": "Left game successfully"}
 
     async def _handle_game_control(
-        self, session: ClientSession, payload: Dict[str, Any]
-    ) -> Tuple[str, Dict[str, Any]]:
+        self, session: ClientSession, payload: dict[str, Any]
+    ) -> tuple[str, dict[str, Any]]:
         """Handles a ``GAME_CONTROL`` request (start, pause, resume, stop).
 
         Args:
@@ -2922,7 +2921,7 @@ class GameServer:
 
     async def _finalize_game_deletion(
         self, session: ClientSession, game: Game, response_type: str, audit_action: str
-    ) -> Tuple[str, Dict[str, Any]]:
+    ) -> tuple[str, dict[str, Any]]:
         """Removes an already authorized game and notifies the clients.
 
         Shared by the deletion of finished and of not-yet-started games so
@@ -2978,8 +2977,8 @@ class GameServer:
         }
 
     async def _handle_game_delete(
-        self, session: ClientSession, payload: Dict[str, Any]
-    ) -> Tuple[str, Dict[str, Any]]:
+        self, session: ClientSession, payload: dict[str, Any]
+    ) -> tuple[str, dict[str, Any]]:
         """Handles a ``GAME_DELETE`` request (deletion of a finished game).
 
         Only a finished game can be deleted, and only when the server allows
@@ -3016,8 +3015,8 @@ class GameServer:
         )
 
     async def _handle_game_delete_pending(
-        self, session: ClientSession, payload: Dict[str, Any]
-    ) -> Tuple[str, Dict[str, Any]]:
+        self, session: ClientSession, payload: dict[str, Any]
+    ) -> tuple[str, dict[str, Any]]:
         """Handles a ``GAME_DELETE_PENDING`` request.
 
         Only a game that has not started yet (``PENDING`` state) can be
@@ -3056,8 +3055,8 @@ class GameServer:
         )
 
     async def _handle_game_player_order(
-        self, session: ClientSession, payload: Dict[str, Any]
-    ) -> Tuple[str, Dict[str, Any]]:
+        self, session: ClientSession, payload: dict[str, Any]
+    ) -> tuple[str, dict[str, Any]]:
         """Handles a ``GAME_PLAYER_ORDER`` request (reverse or set rank).
 
         Args:
@@ -3122,8 +3121,8 @@ class GameServer:
         }
 
     async def _handle_game_action(
-        self, session: ClientSession, payload: Dict[str, Any]
-    ) -> Tuple[str, Dict[str, Any]]:
+        self, session: ClientSession, payload: dict[str, Any]
+    ) -> tuple[str, dict[str, Any]]:
         """Handles a ``GAME_ACTION`` request and broadcasts the resulting event.
 
         Args:
@@ -3181,8 +3180,8 @@ class GameServer:
         return "GAME_ACTION_RESPONSE", {"success": True, "message": "Action accepted"}
 
     async def _handle_game_state_set(
-        self, session: ClientSession, payload: Dict[str, Any]
-    ) -> Tuple[str, Dict[str, Any]]:
+        self, session: ClientSession, payload: dict[str, Any]
+    ) -> tuple[str, dict[str, Any]]:
         """Handles a ``GAME_STATE_SET`` request (update custom state).
 
         Args:
@@ -3221,8 +3220,8 @@ class GameServer:
         return "GAME_STATE_SET_RESPONSE", {"success": True, "message": "State updated"}
 
     def _handle_game_state_get(
-        self, session: ClientSession, payload: Dict[str, Any]
-    ) -> Tuple[str, Dict[str, Any]]:
+        self, session: ClientSession, payload: dict[str, Any]
+    ) -> tuple[str, dict[str, Any]]:
         """Handles a ``GAME_STATE_GET`` request (retrieve full state).
 
         Args:
@@ -3249,8 +3248,8 @@ class GameServer:
         }
 
     async def _handle_game_next_turn(
-        self, session: ClientSession, payload: Dict[str, Any]
-    ) -> Tuple[str, Dict[str, Any]]:
+        self, session: ClientSession, payload: dict[str, Any]
+    ) -> tuple[str, dict[str, Any]]:
         """Handles a ``GAME_NEXT_TURN`` request.
 
         Args:
@@ -3304,8 +3303,8 @@ class GameServer:
         }
 
     async def _handle_game_kick(
-        self, session: ClientSession, payload: Dict[str, Any]
-    ) -> Tuple[str, Dict[str, Any]]:
+        self, session: ClientSession, payload: dict[str, Any]
+    ) -> tuple[str, dict[str, Any]]:
         """Handles a ``GAME_KICK`` request (force removal of a participant).
 
         Args:
@@ -3365,7 +3364,7 @@ class GameServer:
     # Player factory handlers
     # ------------------------------------------------------------------ #
     @staticmethod
-    def _option_error_payload(exc: OptionError) -> Dict[str, Any]:
+    def _option_error_payload(exc: OptionError) -> dict[str, Any]:
         """Translates an option value error into a protocol error payload.
 
         Args:
@@ -3387,7 +3386,7 @@ class GameServer:
             return {"success": False, "error_code": "INVALID_DATA", "message": str(exc)}
         return {"success": False, "error_code": code, "details": details, "message": str(exc)}
 
-    def _factory_context(self, session: ClientSession) -> Dict[str, str]:
+    def _factory_context(self, session: ClientSession) -> dict[str, str]:
         """Builds the runtime constants context of a session.
 
         The context is always built by the server, never accepted from the
@@ -3400,16 +3399,15 @@ class GameServer:
             Dict[str, str]: The ``USERNAME`` (if authenticated),
             ``CLIENTADDRESS``, ``SERVERNAME`` and ``SERVERADDRESS`` values.
         """
-        context: Dict[str, str] = {"SERVERNAME": self.name}
+        context: dict[str, str] = {"SERVERNAME": self.name}
         if session.user is not None:
             context["USERNAME"] = session.user.username
         peer = session.peername
         if isinstance(peer, (tuple, list)) and peer:
             context["CLIENTADDRESS"] = str(peer[0])
-        try:
+        sockname = None
+        with suppress(Exception):  # pragma: no cover - defensive
             sockname = session.writer.get_extra_info("sockname")
-        except Exception:  # pragma: no cover - defensive
-            sockname = None
         if isinstance(sockname, (tuple, list)) and sockname:
             context["SERVERADDRESS"] = str(sockname[0])
         return context
@@ -3418,9 +3416,9 @@ class GameServer:
         self,
         session: ClientSession,
         game: Game,
-        payload: Dict[str, Any],
+        payload: dict[str, Any],
         response_type: str,
-    ) -> Optional[Tuple[str, Dict[str, Any]]]:
+    ) -> tuple[str, dict[str, Any]] | None:
         """Checks the group password giving access to a game.
 
         Args:
@@ -3444,8 +3442,8 @@ class GameServer:
         return None
 
     def _handle_game_factory_get(
-        self, session: ClientSession, payload: Dict[str, Any]
-    ) -> Tuple[str, Dict[str, Any]]:
+        self, session: ClientSession, payload: dict[str, Any]
+    ) -> tuple[str, dict[str, Any]]:
         """Handles a ``GAME_FACTORY_GET`` request (player factory of a game).
 
         A successful request subscribes the session to the
@@ -3502,8 +3500,8 @@ class GameServer:
         }
 
     async def _handle_game_factory_join(
-        self, session: ClientSession, payload: Dict[str, Any]
-    ) -> Tuple[str, Dict[str, Any]]:
+        self, session: ClientSession, payload: dict[str, Any]
+    ) -> tuple[str, dict[str, Any]]:
         """Handles a ``GAME_FACTORY_JOIN`` request.
 
         Creates a player from the player factory of a game and makes it join
@@ -3602,7 +3600,7 @@ class GameServer:
     # ------------------------------------------------------------------ #
     # Factory template handlers
     # ------------------------------------------------------------------ #
-    def _template_registry(self, factory_type: Any) -> Dict[str, Any]:
+    def _template_registry(self, factory_type: Any) -> dict[str, Any]:
         """Returns the template registry for a protocol factory type.
 
         Unknown values are treated as ``player_factory`` so that the caller can
@@ -3613,7 +3611,7 @@ class GameServer:
         return self._factory_templates
 
     @staticmethod
-    def _requested_factory_type(payload: Dict[str, Any]) -> Optional[str]:
+    def _requested_factory_type(payload: dict[str, Any]) -> str | None:
         """Reads and validates the optional ``factory_type`` field."""
         value = payload.get("factory_type", "player_factory")
         if value in ("player_factory", "game_factory"):
@@ -3623,11 +3621,11 @@ class GameServer:
     @staticmethod
     def _build_template(
         name: str,
-        options: List[Any],
-        template_id: Optional[str] = None,
+        options: list[Any],
+        template_id: str | None = None,
         keep_identity: bool = False,
         factory_type: str = "player_factory",
-    ) -> Tuple[Optional[PlayerFactoryTemplate], Optional[Dict[str, Any]]]:
+    ) -> tuple[PlayerFactoryTemplate | None, dict[str, Any] | None]:
         """Builds a template from option definitions sent by a client.
 
         Unless ``keep_identity`` is set, the IDs and keys provided are ignored:
@@ -3687,8 +3685,8 @@ class GameServer:
         return template, None
 
     def _handle_factory_template_list(
-        self, session: ClientSession, payload: Dict[str, Any]
-    ) -> Tuple[str, Dict[str, Any]]:
+        self, session: ClientSession, payload: dict[str, Any]
+    ) -> tuple[str, dict[str, Any]]:
         """Handles a ``FACTORY_TEMPLATE_LIST`` request.
 
         Args:
@@ -3721,8 +3719,8 @@ class GameServer:
         }
 
     def _handle_factory_template_get(
-        self, session: ClientSession, payload: Dict[str, Any]
-    ) -> Tuple[str, Dict[str, Any]]:
+        self, session: ClientSession, payload: dict[str, Any]
+    ) -> tuple[str, dict[str, Any]]:
         """Handles a ``FACTORY_TEMPLATE_GET`` request.
 
         Args:
@@ -3757,8 +3755,8 @@ class GameServer:
         return "FACTORY_TEMPLATE_GET_RESPONSE", response
 
     def _handle_factory_template_create(
-        self, session: ClientSession, payload: Dict[str, Any]
-    ) -> Tuple[str, Dict[str, Any]]:
+        self, session: ClientSession, payload: dict[str, Any]
+    ) -> tuple[str, dict[str, Any]]:
         """Handles a ``FACTORY_TEMPLATE_CREATE`` request (administrator).
 
         Args:
@@ -3797,8 +3795,8 @@ class GameServer:
         }
 
     def _handle_factory_template_update(
-        self, session: ClientSession, payload: Dict[str, Any]
-    ) -> Tuple[str, Dict[str, Any]]:
+        self, session: ClientSession, payload: dict[str, Any]
+    ) -> tuple[str, dict[str, Any]]:
         """Handles a ``FACTORY_TEMPLATE_UPDATE`` request (administrator).
 
         The update is atomic: a new template is built, then replaces the
@@ -3866,8 +3864,8 @@ class GameServer:
         }
 
     def _handle_factory_template_delete(
-        self, session: ClientSession, payload: Dict[str, Any]
-    ) -> Tuple[str, Dict[str, Any]]:
+        self, session: ClientSession, payload: dict[str, Any]
+    ) -> tuple[str, dict[str, Any]]:
         """Handles a ``FACTORY_TEMPLATE_DELETE`` request (administrator).
 
         Args:
@@ -3903,8 +3901,8 @@ class GameServer:
     # Group handlers
     # ------------------------------------------------------------------ #
     def _handle_group_create(
-        self, session: ClientSession, payload: Dict[str, Any]
-    ) -> Tuple[str, Dict[str, Any]]:
+        self, session: ClientSession, payload: dict[str, Any]
+    ) -> tuple[str, dict[str, Any]]:
         """Handles a ``GROUP_CREATE`` request.
 
         Args:
@@ -3959,8 +3957,8 @@ class GameServer:
         }
 
     def _handle_group_list(
-        self, session: ClientSession, payload: Dict[str, Any]
-    ) -> Tuple[str, Dict[str, Any]]:
+        self, session: ClientSession, payload: dict[str, Any]
+    ) -> tuple[str, dict[str, Any]]:
         """Handles a ``GROUP_LIST`` request.
 
         Args:
@@ -3986,8 +3984,8 @@ class GameServer:
         return "GROUP_LIST_RESPONSE", {"success": True, "groups": groups}
 
     def _handle_group_subscribe(
-        self, session: ClientSession, payload: Dict[str, Any]
-    ) -> Tuple[str, Dict[str, Any]]:
+        self, session: ClientSession, payload: dict[str, Any]
+    ) -> tuple[str, dict[str, Any]]:
         """Handles a ``GROUP_SUBSCRIBE`` request.
 
         Args:
@@ -4025,8 +4023,8 @@ class GameServer:
         }
 
     def _handle_group_unsubscribe(
-        self, session: ClientSession, payload: Dict[str, Any]
-    ) -> Tuple[str, Dict[str, Any]]:
+        self, session: ClientSession, payload: dict[str, Any]
+    ) -> tuple[str, dict[str, Any]]:
         """Handles a ``GROUP_UNSUBSCRIBE`` request.
 
         Args:
@@ -4088,8 +4086,8 @@ class GameServer:
         return False
 
     async def _handle_group_add_game(
-        self, session: ClientSession, payload: Dict[str, Any]
-    ) -> Tuple[str, Dict[str, Any]]:
+        self, session: ClientSession, payload: dict[str, Any]
+    ) -> tuple[str, dict[str, Any]]:
         """Handles a ``GROUP_ADD_GAME`` request.
 
         Args:
@@ -4146,8 +4144,8 @@ class GameServer:
         }
 
     async def _handle_group_remove_game(
-        self, session: ClientSession, payload: Dict[str, Any]
-    ) -> Tuple[str, Dict[str, Any]]:
+        self, session: ClientSession, payload: dict[str, Any]
+    ) -> tuple[str, dict[str, Any]]:
         """Handles a ``GROUP_REMOVE_GAME`` request.
 
         Args:
@@ -4201,8 +4199,8 @@ class GameServer:
 
 
     def _handle_group_factory_get(
-        self, session: ClientSession, payload: Dict[str, Any]
-    ) -> Tuple[str, Dict[str, Any]]:
+        self, session: ClientSession, payload: dict[str, Any]
+    ) -> tuple[str, dict[str, Any]]:
         """Handles a ``GROUP_FACTORY_GET`` request.
 
         A successful request subscribes the session to the
@@ -4254,8 +4252,8 @@ class GameServer:
         }
 
     async def _handle_group_factory_set(
-        self, session: ClientSession, payload: Dict[str, Any]
-    ) -> Tuple[str, Dict[str, Any]]:
+        self, session: ClientSession, payload: dict[str, Any]
+    ) -> tuple[str, dict[str, Any]]:
         """Handles a ``GROUP_FACTORY_SET`` request (group administrator).
 
         Args:
@@ -4326,8 +4324,8 @@ class GameServer:
         }
 
     def _handle_group_password_set(
-        self, session: ClientSession, payload: Dict[str, Any]
-    ) -> Tuple[str, Dict[str, Any]]:
+        self, session: ClientSession, payload: dict[str, Any]
+    ) -> tuple[str, dict[str, Any]]:
         """Sets, changes, or removes a group's access password."""
         group_id = payload.get("group_id")
         group = self._groups.get(group_id)
@@ -4364,8 +4362,8 @@ class GameServer:
         }
 
     def _handle_group_delete(
-        self, session: ClientSession, payload: Dict[str, Any]
-    ) -> Tuple[str, Dict[str, Any]]:
+        self, session: ClientSession, payload: dict[str, Any]
+    ) -> tuple[str, dict[str, Any]]:
         """Handles a ``GROUP_DELETE`` request.
 
         Args:
@@ -4392,8 +4390,8 @@ class GameServer:
         }
 
     def _handle_group_game_list_all(
-        self, session: ClientSession, payload: Dict[str, Any]
-    ) -> Tuple[str, Dict[str, Any]]:
+        self, session: ClientSession, payload: dict[str, Any]
+    ) -> tuple[str, dict[str, Any]]:
         """Handles a ``GROUP_GAME_LIST_ALL`` request.
 
         Args:
@@ -4443,8 +4441,8 @@ class GameServer:
         )
 
     def _handle_server_info_get(
-        self, session: ClientSession, payload: Dict[str, Any]
-    ) -> Tuple[str, Dict[str, Any]]:
+        self, session: ClientSession, payload: dict[str, Any]
+    ) -> tuple[str, dict[str, Any]]:
         """Handles a ``SERVER_INFO_GET`` request.
 
         Args:
@@ -4467,8 +4465,8 @@ class GameServer:
         }
 
     def _handle_server_config_get(
-        self, session: ClientSession, payload: Dict[str, Any]
-    ) -> Tuple[str, Dict[str, Any]]:
+        self, session: ClientSession, payload: dict[str, Any]
+    ) -> tuple[str, dict[str, Any]]:
         """Handles a ``SERVER_CONFIG_GET`` request.
 
         Args:
@@ -4500,8 +4498,8 @@ class GameServer:
         }
 
     def _handle_server_config_set(
-        self, session: ClientSession, payload: Dict[str, Any]
-    ) -> Tuple[str, Dict[str, Any]]:
+        self, session: ClientSession, payload: dict[str, Any]
+    ) -> tuple[str, dict[str, Any]]:
         """Handles a ``SERVER_CONFIG_SET`` request.
 
         Args:
@@ -4511,7 +4509,7 @@ class GameServer:
         Returns:
             Tuple[str, Dict[str, Any]]: The response type and payload.
         """
-        updated: List[str] = []
+        updated: list[str] = []
         if "name" in payload:
             value = payload["name"]
             if not isinstance(value, str):
@@ -4724,8 +4722,8 @@ class GameServer:
         }
 
     def _handle_server_audit_log_get(
-        self, session: ClientSession, payload: Dict[str, Any]
-    ) -> Tuple[str, Dict[str, Any]]:
+        self, session: ClientSession, payload: dict[str, Any]
+    ) -> tuple[str, dict[str, Any]]:
         """Handles a ``SERVER_AUDIT_LOG_GET`` request.
 
         Args:
@@ -4746,8 +4744,8 @@ class GameServer:
         return "SERVER_AUDIT_LOG_GET_RESPONSE", {"success": True, "entries": entries}
 
     def _handle_server_persistence_save(
-        self, session: ClientSession, payload: Dict[str, Any]
-    ) -> Tuple[str, Dict[str, Any]]:
+        self, session: ClientSession, payload: dict[str, Any]
+    ) -> tuple[str, dict[str, Any]]:
         """Handles a ``SERVER_PERSISTENCE_SAVE`` request.
 
         Args:
@@ -4772,8 +4770,8 @@ class GameServer:
         }
 
     def _handle_server_persistence_reload(
-        self, session: ClientSession, payload: Dict[str, Any]
-    ) -> Tuple[str, Dict[str, Any]]:
+        self, session: ClientSession, payload: dict[str, Any]
+    ) -> tuple[str, dict[str, Any]]:
         """Handles a ``SERVER_PERSISTENCE_RELOAD`` request.
 
         Args:
@@ -4799,8 +4797,8 @@ class GameServer:
         }
 
     async def _handle_server_control(
-        self, session: ClientSession, payload: Dict[str, Any]
-    ) -> Tuple[str, Dict[str, Any]]:
+        self, session: ClientSession, payload: dict[str, Any]
+    ) -> tuple[str, dict[str, Any]]:
         """Handles a ``SERVER_CONTROL`` request (stop or restart).
 
         Args:

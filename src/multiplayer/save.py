@@ -18,26 +18,26 @@ import sqlite3
 import tempfile
 import threading
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Union
+from typing import Any
 
-from . import SaveFormat, UserRole, GameState
+from . import GameState, SaveFormat, UserRole
 from .exceptions import OptionError, SaveError
 from .game import (
-    Player,
-    User,
     Game,
     GameFactory,
-    GameGroup,
-    PlayerFactory,
     GameFactoryTemplate,
+    GameGroup,
+    Player,
+    PlayerFactory,
     PlayerFactoryTemplate,
+    User,
 )
 
 logger = logging.getLogger(__name__)
 
 # Mapping between the public class names and the classes themselves. It defines
 # the structure expected in any compatible save file.
-_SUPPORTED_CLASSES: Dict[str, type] = {
+_SUPPORTED_CLASSES: dict[str, type] = {
     "Player": Player,
     "User": User,
     "Game": Game,
@@ -54,7 +54,7 @@ _SQLITE_TABLE = "objects"
 _SERVER_CONFIG_CLASS = "__server_config__"
 
 
-def _player_to_dict(player: Player) -> Dict[str, Any]:
+def _player_to_dict(player: Player) -> dict[str, Any]:
     """Serializes a Player instance into a JSON-compatible dictionary.
 
     Args:
@@ -71,7 +71,7 @@ def _player_to_dict(player: Player) -> Dict[str, Any]:
     }
 
 
-def _player_from_dict(data: Dict[str, Any]) -> Player:
+def _player_from_dict(data: dict[str, Any]) -> Player:
     """Rebuilds a Player instance from its serialized dictionary.
 
     Args:
@@ -90,7 +90,7 @@ def _player_from_dict(data: Dict[str, Any]) -> Player:
     return player
 
 
-def _user_to_dict(user: User) -> Dict[str, Any]:
+def _user_to_dict(user: User) -> dict[str, Any]:
     """Serializes a User instance into a JSON-compatible dictionary.
 
     Args:
@@ -110,7 +110,7 @@ def _user_to_dict(user: User) -> Dict[str, Any]:
     }
 
 
-def _user_from_dict(data: Dict[str, Any]) -> User:
+def _user_from_dict(data: dict[str, Any]) -> User:
     """Rebuilds a User instance from its serialized dictionary.
 
     Args:
@@ -137,7 +137,7 @@ def _user_from_dict(data: Dict[str, Any]) -> User:
     return user
 
 
-def _game_to_dict(game: Game) -> Dict[str, Any]:
+def _game_to_dict(game: Game) -> dict[str, Any]:
     """Serializes a Game instance into a JSON-compatible dictionary.
 
     Args:
@@ -182,7 +182,7 @@ def _entry_id(entry: Any) -> str:
     return entry["id"] if isinstance(entry, dict) else entry
 
 
-def _game_from_dict(data: Dict[str, Any]) -> Game:
+def _game_from_dict(data: dict[str, Any]) -> Game:
     """Rebuilds a Game instance from its serialized dictionary.
 
     Args:
@@ -218,7 +218,7 @@ def _game_from_dict(data: Dict[str, Any]) -> Game:
     return game
 
 
-def _group_to_dict(group: GameGroup) -> Dict[str, Any]:
+def _group_to_dict(group: GameGroup) -> dict[str, Any]:
     """Serializes a GameGroup instance into a JSON-compatible dictionary.
 
     Args:
@@ -239,7 +239,7 @@ def _group_to_dict(group: GameGroup) -> Dict[str, Any]:
     }
 
 
-def _group_from_dict(data: Dict[str, Any]) -> GameGroup:
+def _group_from_dict(data: dict[str, Any]) -> GameGroup:
     """Rebuilds a GameGroup instance from its serialized dictionary.
 
     Args:
@@ -267,7 +267,7 @@ def _group_from_dict(data: Dict[str, Any]) -> GameGroup:
     return group
 
 
-def _template_to_dict(template: PlayerFactoryTemplate) -> Dict[str, Any]:
+def _template_to_dict(template: PlayerFactoryTemplate) -> dict[str, Any]:
     """Serializes a PlayerFactoryTemplate instance into a JSON-compatible dictionary.
 
     Args:
@@ -284,7 +284,7 @@ def _template_to_dict(template: PlayerFactoryTemplate) -> Dict[str, Any]:
     return data
 
 
-def _template_from_dict(data: Dict[str, Any]) -> PlayerFactoryTemplate:
+def _template_from_dict(data: dict[str, Any]) -> PlayerFactoryTemplate:
     """Rebuilds a PlayerFactoryTemplate instance from its serialized dictionary.
 
     Args:
@@ -328,7 +328,7 @@ class Save:
         save_format (SaveFormat): The storage format used by the save file.
     """
 
-    def __init__(self, file_path: Path, save_format: Union[SaveFormat, str]):
+    def __init__(self, file_path: Path, save_format: SaveFormat | str):
         """Initializes a save file handler.
 
         If the file does not exist, it is created with an empty structure. If it
@@ -353,10 +353,10 @@ class Save:
         except ValueError as exc:
             raise SaveError(f"Unknown save format: {save_format}") from exc
 
-        self._data: Dict[str, Dict[str, Dict[str, Any]]] = {
+        self._data: dict[str, dict[str, dict[str, Any]]] = {
             name: {} for name in _SUPPORTED_CLASSES
         }
-        self._server_config: Dict[str, Any] = {}
+        self._server_config: dict[str, Any] = {}
 
         if self.file_path.exists():
             self._load_file()
@@ -364,7 +364,7 @@ class Save:
             self.flush()
 
     @staticmethod
-    def _resolve_class_name(target: Union[str, type]) -> str:
+    def _resolve_class_name(target: str | type) -> str:
         """Resolves a class or class name into a supported class name.
 
         Args:
@@ -462,7 +462,7 @@ class Save:
             if connection is not None:
                 connection.close()
 
-    def save(self, obj: Union[Player, User, Game, GameGroup, PlayerFactoryTemplate]) -> None:
+    def save(self, obj: Player | User | Game | GameGroup | PlayerFactoryTemplate) -> None:
         """Saves or updates an object in the in-memory buffer.
 
         If an object with the same ID and class already exists, it is replaced.
@@ -487,7 +487,7 @@ class Save:
         serializer = _SERIALIZERS[name][0]
         self._data[name][obj.ID] = serializer(obj)
 
-    def _buffered_games(self) -> Dict[str, Dict[str, Any]]:
+    def _buffered_games(self) -> dict[str, dict[str, Any]]:
         """Returns the serialized games of the buffer, indexed by their ID.
 
         Groups only store the IDs of their games. Older save files embedded a
@@ -497,21 +497,21 @@ class Save:
         Returns:
             Dict[str, Dict[str, Any]]: The serialized games.
         """
-        games: Dict[str, Dict[str, Any]] = dict(self._data["Game"])
+        games: dict[str, dict[str, Any]] = dict(self._data["Game"])
         for group in self._data["GameGroup"].values():
             for game in group.get("games", []):
                 if isinstance(game, dict):
                     games.setdefault(game["id"], game)
         return games
 
-    def _player_game_states(self) -> Dict[str, List[str]]:
+    def _player_game_states(self) -> dict[str, list[str]]:
         """Collects the states of the buffered games of each participant.
 
         Returns:
             Dict[str, List[str]]: The serialized game states, indexed by the ID
             of the players and observers taking part in them.
         """
-        states: Dict[str, List[str]] = {}
+        states: dict[str, list[str]] = {}
         for game in self._buffered_games().values():
             for participant in game.get("players", []) + game.get("observers", []):
                 states.setdefault(_entry_id(participant), []).append(game["game_state"])
@@ -538,8 +538,8 @@ class Save:
         ]
 
     def load(
-        self, target: Union[str, type]
-    ) -> List[Union[Player, User, Game, GameGroup, PlayerFactoryTemplate]]:
+        self, target: str | type
+    ) -> list[Player | User | Game | GameGroup | PlayerFactoryTemplate]:
         """Loads all stored instances of a given class.
 
         Loading ``Game`` also returns the games only embedded in the groups of
@@ -578,11 +578,11 @@ class Save:
         self.clear()
         self.flush()
 
-    def save_server_config(self, config: Dict[str, Any]) -> None:
+    def save_server_config(self, config: dict[str, Any]) -> None:
         """Stores the serializable server configuration in the save buffer."""
         self._server_config = dict(config)
 
-    def load_server_config(self) -> Dict[str, Any]:
+    def load_server_config(self) -> dict[str, Any]:
         """Returns the stored server configuration, or an empty mapping."""
         return dict(self._server_config)
 
@@ -608,7 +608,7 @@ class Save:
         Raises:
             SaveError: If the data cannot be written.
         """
-        temporary_path: Optional[Path] = None
+        temporary_path: Path | None = None
         try:
             content = dict(self._data)
             if self._server_config:

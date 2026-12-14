@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
 """Project check script for the multiplayer library."""
+import argparse
 import os
 import subprocess
 import sys
-import argparse
 from pathlib import Path
+
 
 def run_command(command, cwd=None):
     """Runs a shell command and returns the exit code."""
     print(f"Running: {' '.join(command)}")
-    result = subprocess.run(command, cwd=cwd)
+    result = subprocess.run(command, cwd=cwd, check=False)
     return result.returncode
 
 def main():

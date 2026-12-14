@@ -2,15 +2,12 @@
 
 class MultiplayerError(Exception):
     """Base class for all multiplayer exceptions."""
-    pass
 
 class UserAlreadyExistsError(MultiplayerError):
     """Raised when a user with the same name already exists."""
-    pass
 
 class SaveError(MultiplayerError):
     """Raised when a save file is incompatible, corrupted or cannot be processed."""
-    pass
 
 class GroupNotFoundError(MultiplayerError):
     """Raised when a group ID is not found."""
@@ -43,39 +40,30 @@ class PlayerNotFoundInGameError(PlayerNotFoundError):
 
 class PasswordError(MultiplayerError):
     """Raised when an incorrect password is provided."""
-    pass
 
 class GameIsFullError(MultiplayerError):
     """Raised when a game has reached its maximum capacity."""
-    pass
 
 class GameAlreadyStartedError(MultiplayerError):
     """Raised when trying to start a game that is already in progress."""
-    pass
 
 class NotEnoughPlayersError(MultiplayerError):
     """Raised when trying to start a game that has fewer players than required."""
-    pass
 
 class GameIsFinishedError(MultiplayerError):
     """Raised when trying to modify a game that has ended."""
-    pass
 
 class GameNotStartedError(MultiplayerError):
     """Raised when an action requires the game to be started."""
-    pass
 
 class GameAlreadyPausedError(MultiplayerError):
     """Raised when trying to pause a game that is already paused."""
-    pass
 
 class GameNotPausedError(MultiplayerError):
     """Raised when trying to resume a game that is not paused."""
-    pass
 
 class GameNotTurnBasedError(MultiplayerError):
     """Raised when a turn-based action is attempted on a non-turn-based game."""
-    pass
 
 class GameNotFoundError(MultiplayerError):
     """Raised when a game ID is not found."""
@@ -142,7 +130,6 @@ class UnsupportedFeatureError(MultiplayerError):
 
 class OptionError(MultiplayerError):
     """Common base class of the errors related to player customization options."""
-    pass
 
 class OptionValueAlreadyGivenError(OptionError):
     """Raised when a unique option value is already carried by another player.

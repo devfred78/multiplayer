@@ -5,12 +5,12 @@ import time
 
 import pytest
 
+from multiplayer import UserRole
 from multiplayer.client import (
-    GameClient,
     PROTOCOL_VERSION,
+    GameClient,
     _build_user_from_payload,
 )
-from multiplayer import UserRole
 from multiplayer.exceptions import (
     MultiplayerError,
     PasswordError,

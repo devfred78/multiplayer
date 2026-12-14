@@ -19,8 +19,14 @@ import ssl
 import struct
 import threading
 import uuid
+from collections.abc import Callable
+from contextlib import suppress
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from types import TracebackType
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from typing_extensions import Self
 
 from . import UserRole
 from .exceptions import (
@@ -56,7 +62,7 @@ DEFAULT_MULTICAST_GROUP = "239.255.0.1"
 DEFAULT_MULTICAST_PORT = 65434
 
 # Mapping from the role name advertised by the server to the UserRole enum.
-_ROLE_BY_NAME: Dict[str, UserRole] = {role.name: role for role in UserRole}
+_ROLE_BY_NAME: dict[str, UserRole] = {role.name: role for role in UserRole}
 
 # Message types that are sent spontaneously by the server (notifications).
 NOTIFICATION_TYPES = frozenset(
@@ -75,7 +81,7 @@ NOTIFICATION_TYPES = frozenset(
 )
 
 
-def _build_user_from_payload(payload: Dict[str, Any]) -> User:
+def _build_user_from_payload(payload: dict[str, Any]) -> User:
     """Builds a local :class:`User` from a successful ``AUTH_RESPONSE`` payload.
 
     The user is created without triggering the side effects of
@@ -131,7 +137,7 @@ class GameClient:
         host: str = DEFAULT_HOST,
         port: int = DEFAULT_PORT,
         use_tls: bool = False,
-        tls_ca_path: Optional[Path] = None,
+        tls_ca_path: Path | None = None,
     ):
         """Initializes a new multiplayer game client.
 
@@ -154,27 +160,27 @@ class GameClient:
         self.host: str = host
         self.port: int = port
         self.use_tls: bool = use_tls
-        self.__tls_ca_path: Optional[Path] = Path(tls_ca_path) if tls_ca_path else None
-        self.__socket: Optional[socket.socket] = None
+        self.__tls_ca_path: Path | None = Path(tls_ca_path) if tls_ca_path else None
+        self.__socket: socket.socket | None = None
         self.__send_lock: threading.Lock = threading.Lock()
         self.__pending_lock: threading.Lock = threading.Lock()
-        self.__pending: Dict[str, Dict[str, Any]] = {}
-        self.__pending_events: Dict[str, threading.Event] = {}
+        self.__pending: dict[str, dict[str, Any]] = {}
+        self.__pending_events: dict[str, threading.Event] = {}
         self.__callbacks_lock: threading.Lock = threading.Lock()
-        self.__type_callbacks: Dict[str, List[Callable[[Dict[str, Any]], None]]] = {}
-        self.__global_callbacks: List[Callable[[Dict[str, Any]], None]] = []
-        self.__receiver_thread: Optional[threading.Thread] = None
+        self.__type_callbacks: dict[str, list[Callable[[dict[str, Any]], None]]] = {}
+        self.__global_callbacks: list[Callable[[dict[str, Any]], None]] = []
+        self.__receiver_thread: threading.Thread | None = None
         self.__running: bool = False
         self.__is_connected: bool = False
-        self.__session_user: Optional[User] = None
-        self.__server_revision: Optional[str] = None
-        self.__server_features: Tuple[str, ...] = ()
+        self.__session_user: User | None = None
+        self.__server_revision: str | None = None
+        self.__server_features: tuple[str, ...] = ()
 
     # ------------------------------------------------------------------ #
     # Read-only properties
     # ------------------------------------------------------------------ #
     @property
-    def server_revision(self) -> Optional[str]:
+    def server_revision(self) -> str | None:
         """The protocol revision announced by the server.
 
         Returns:
@@ -184,7 +190,7 @@ class GameClient:
         return self.__server_revision
 
     @property
-    def server_features(self) -> Tuple[str, ...]:
+    def server_features(self) -> tuple[str, ...]:
         """The optional protocol features offered by the server.
 
         Returns:
@@ -193,7 +199,7 @@ class GameClient:
         return self.__server_features
 
     @property
-    def tls_ca_path(self) -> Optional[Path]:
+    def tls_ca_path(self) -> Path | None:
         """The path to the TLS validation certificate.
 
         Returns:
@@ -212,7 +218,7 @@ class GameClient:
         return self.__is_connected
 
     @property
-    def session_user(self) -> Optional[User]:
+    def session_user(self) -> User | None:
         """The user associated with the current session.
 
         Returns:
@@ -225,7 +231,7 @@ class GameClient:
     # Serialization and framing
     # ------------------------------------------------------------------ #
     @staticmethod
-    def _encode_message(message: Dict[str, Any], binary: bool = False) -> bytes:
+    def _encode_message(message: dict[str, Any], binary: bool = False) -> bytes:
         """Serializes and frames a message for TCP transmission.
 
         Args:
@@ -242,7 +248,7 @@ class GameClient:
         return struct.pack(">I", len(body)) + body
 
     @staticmethod
-    def _decode_body(body: bytes) -> Dict[str, Any]:
+    def _decode_body(body: bytes) -> dict[str, Any]:
         """Deserializes a received message body.
 
         The serialization format is detected automatically: JSON is attempted
@@ -267,11 +273,12 @@ class GameClient:
             except Exception as exc:  # pragma: no cover - defensive
                 raise ValueError("Cannot decode message body.") from exc
         if not isinstance(message, dict):
-            raise ValueError("Message is not a JSON/MessagePack object.")
+            # Keep the documented ValueError contract for malformed payloads.
+            raise ValueError("Message is not a JSON/MessagePack object.")  # noqa: TRY004
         return message
 
     @staticmethod
-    def _recv_exact(sock: socket.socket, size: int) -> Optional[bytes]:
+    def _recv_exact(sock: socket.socket, size: int) -> bytes | None:
         """Reads exactly ``size`` bytes from a blocking socket.
 
         Args:
@@ -302,7 +309,7 @@ class GameClient:
         timeout: float = 2.0,
         multicast_group: str = DEFAULT_MULTICAST_GROUP,
         multicast_port: int = DEFAULT_MULTICAST_PORT,
-    ) -> List[Dict[str, Any]]:
+    ) -> list[dict[str, Any]]:
         """Discovers the servers available on the local network.
 
         Sends a multicast discovery datagram over UDP and collects the unicast
@@ -327,7 +334,7 @@ class GameClient:
         data = json.dumps(request).encode("utf-8")
 
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
-        servers: List[Dict[str, Any]] = []
+        servers: list[dict[str, Any]] = []
         seen: set = set()
         try:
             sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 2)
@@ -336,7 +343,7 @@ class GameClient:
             while True:
                 try:
                     raw, addr = sock.recvfrom(65535)
-                except socket.timeout:
+                except TimeoutError:
                     break
                 except OSError:
                     break
@@ -522,7 +529,7 @@ class GameClient:
             self._route_message(message)
         self.__is_connected = False
 
-    def _route_message(self, message: Dict[str, Any]) -> None:
+    def _route_message(self, message: dict[str, Any]) -> None:
         """Routes a decoded message to a pending request or to callbacks.
 
         Args:
@@ -538,7 +545,7 @@ class GameClient:
                     return
         self._dispatch_notification(message)
 
-    def _dispatch_notification(self, message: Dict[str, Any]) -> None:
+    def _dispatch_notification(self, message: dict[str, Any]) -> None:
         """Dispatches a notification to the registered callbacks.
 
         Args:
@@ -550,15 +557,13 @@ class GameClient:
             if isinstance(msg_type, str):
                 callbacks.extend(self.__type_callbacks.get(msg_type, ()))
         for callback in callbacks:
-            try:
+            with suppress(Exception):  # pragma: no cover - user callback safety
                 callback(message)
-            except Exception:  # pragma: no cover - user callback safety
-                pass
 
     def on_notification(
         self,
-        notification_type: Optional[str],
-        callback: Callable[[Dict[str, Any]], None],
+        notification_type: str | None,
+        callback: Callable[[dict[str, Any]], None],
     ) -> None:
         """Registers a callback used to process notifications.
 
@@ -580,7 +585,7 @@ class GameClient:
     # ------------------------------------------------------------------ #
     def send_request(
         self, command: str, timeout: float = 10.0, **kwargs: Any
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """Sends a request to the server and waits for its response.
 
         Low-level method able to send any command supported by the protocol and
@@ -610,8 +615,8 @@ class GameClient:
         return payload
 
     def _exchange(
-        self, command: str, payload: Dict[str, Any], timeout: float = 10.0
-    ) -> Dict[str, Any]:
+        self, command: str, payload: dict[str, Any], timeout: float = 10.0
+    ) -> dict[str, Any]:
         """Sends a request and returns the raw response payload.
 
         Args:
@@ -702,7 +707,7 @@ class GameClient:
         return user
 
     @staticmethod
-    def _raise_login_error(payload: Dict[str, Any]) -> None:
+    def _raise_login_error(payload: dict[str, Any]) -> None:
         """Raises the appropriate exception for a failed login response.
 
         Args:
@@ -727,8 +732,8 @@ class GameClient:
         self,
         name: str,
         is_default: bool = True,
-        static_attributes: Optional[Dict[str, Any]] = None,
-        dynamic_attributes: Optional[Dict[str, Any]] = None,
+        static_attributes: dict[str, Any] | None = None,
+        dynamic_attributes: dict[str, Any] | None = None,
     ) -> Player:
         """Creates a session player on the server.
 
@@ -759,7 +764,7 @@ class GameClient:
             MultiplayerError: If the server rejects the creation.
             ConnectionError: If the client is not connected.
         """
-        arguments: Dict[str, Any] = {"name": name, "is_default": is_default}
+        arguments: dict[str, Any] = {"name": name, "is_default": is_default}
         if self.__server_revision == BASE_REVISION:
             if static_attributes:
                 raise UnsupportedFeatureError("static_attributes", self.__server_revision)
@@ -784,9 +789,9 @@ class GameClient:
     def update_player(
         self,
         player_id: str,
-        name: Optional[str] = None,
+        name: str | None = None,
         reset_state: bool = False,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """Updates a player of the session on the server.
 
         Sends a ``PLAYER_UPDATE`` request renaming the player, emptying its
@@ -811,7 +816,7 @@ class GameClient:
         """
         if name is None and not reset_state:
             raise ValueError("A new name or a state reset is required to update a player.")
-        arguments: Dict[str, Any] = {"player_id": player_id}
+        arguments: dict[str, Any] = {"player_id": player_id}
         if name is not None:
             arguments["name"] = name
         if reset_state:
@@ -822,15 +827,15 @@ class GameClient:
         self,
         name: str,
         min_players: int = 0,
-        max_players: Optional[int] = None,
-        max_observers: Optional[int] = None,
+        max_players: int | None = None,
+        max_observers: int | None = None,
         turn_based: bool = False,
-        password: Optional[str] = None,
-        group_id: Optional[str] = None,
-        group_password: Optional[str] = None,
-        factory_template_id: Optional[str] = None,
-        game_factory_values: Optional[Dict[str, Any]] = None,
-        attributes: Optional[Dict[str, Any]] = None,
+        password: str | None = None,
+        group_id: str | None = None,
+        group_password: str | None = None,
+        factory_template_id: str | None = None,
+        game_factory_values: dict[str, Any] | None = None,
+        attributes: dict[str, Any] | None = None,
     ) -> str:
         """Creates a game on the server.
 
@@ -871,7 +876,7 @@ class GameClient:
             self._require_feature(FEATURE_PLAYER_FACTORY)
         if game_factory_values is not None:
             self._require_feature(FEATURE_GAME_FACTORY)
-        arguments: Dict[str, Any] = {
+        arguments: dict[str, Any] = {
             "name": name,
             "min_players": min_players,
             "max_players": max_players,
@@ -890,7 +895,7 @@ class GameClient:
         payload = self.send_request("GAME_CREATE", **arguments)
         return payload.get("game_id", "")
 
-    def delete_game(self, game_id: str) -> Dict[str, Any]:
+    def delete_game(self, game_id: str) -> dict[str, Any]:
         """Deletes a finished game from the server.
 
         The server only accepts the request when the deletion of finished
@@ -904,7 +909,7 @@ class GameClient:
         """
         return self.send_request("GAME_DELETE", game_id=game_id)
 
-    def delete_pending_game(self, game_id: str) -> Dict[str, Any]:
+    def delete_pending_game(self, game_id: str) -> dict[str, Any]:
         """Deletes a game that has not started yet from the server.
 
         The server only accepts the request when the deletion of pending
@@ -921,7 +926,7 @@ class GameClient:
     # ------------------------------------------------------------------ #
     # Player factories
     # ------------------------------------------------------------------ #
-    def _factory_request(self, command: str, **kwargs: Any) -> Dict[str, Any]:
+    def _factory_request(self, command: str, **kwargs: Any) -> dict[str, Any]:
         """Sends a request requiring the ``player_factory`` feature.
 
         Args:
@@ -939,20 +944,20 @@ class GameClient:
         self._require_feature(FEATURE_PLAYER_FACTORY)
         return self.send_request(command, **kwargs)
 
-    def list_factory_templates(self, factory_type: Optional[str] = None) -> Dict[str, Any]:
+    def list_factory_templates(self, factory_type: str | None = None) -> dict[str, Any]:
         """Retrieves the factory templates available on the server.
 
         Returns:
             Dict[str, Any]: The ``FACTORY_TEMPLATE_LIST_RESPONSE`` payload.
         """
-        arguments: Dict[str, Any] = {}
+        arguments: dict[str, Any] = {}
         if factory_type is not None:
             arguments["factory_type"] = factory_type
         return self._factory_request("FACTORY_TEMPLATE_LIST", **arguments)
 
     def get_factory_template(
-        self, template_id: str, factory_type: Optional[str] = None
-    ) -> Dict[str, Any]:
+        self, template_id: str, factory_type: str | None = None
+    ) -> dict[str, Any]:
         """Retrieves the full definition of a factory template.
 
         Args:
@@ -961,7 +966,7 @@ class GameClient:
         Returns:
             Dict[str, Any]: The ``FACTORY_TEMPLATE_GET_RESPONSE`` payload.
         """
-        arguments: Dict[str, Any] = {"template_id": template_id}
+        arguments: dict[str, Any] = {"template_id": template_id}
         if factory_type is not None:
             arguments["factory_type"] = factory_type
         return self._factory_request("FACTORY_TEMPLATE_GET", **arguments)
@@ -969,9 +974,9 @@ class GameClient:
     def create_factory_template(
         self,
         name: str,
-        options: List[Dict[str, Any]],
-        factory_type: Optional[str] = None,
-    ) -> Dict[str, Any]:
+        options: list[dict[str, Any]],
+        factory_type: str | None = None,
+    ) -> dict[str, Any]:
         """Creates a factory template on the server (administrator).
 
         Args:
@@ -981,7 +986,7 @@ class GameClient:
         Returns:
             Dict[str, Any]: The ``FACTORY_TEMPLATE_CREATE_RESPONSE`` payload.
         """
-        arguments: Dict[str, Any] = {"name": name, "options": options}
+        arguments: dict[str, Any] = {"name": name, "options": options}
         if factory_type is not None:
             arguments["factory_type"] = factory_type
         return self._factory_request("FACTORY_TEMPLATE_CREATE", **arguments)
@@ -989,10 +994,10 @@ class GameClient:
     def update_factory_template(
         self,
         template_id: str,
-        name: Optional[str] = None,
-        options: Optional[List[Dict[str, Any]]] = None,
-        factory_type: Optional[str] = None,
-    ) -> Dict[str, Any]:
+        name: str | None = None,
+        options: list[dict[str, Any]] | None = None,
+        factory_type: str | None = None,
+    ) -> dict[str, Any]:
         """Updates a factory template on the server (administrator).
 
         Args:
@@ -1010,7 +1015,7 @@ class GameClient:
         if name is None and options is None:
             raise ValueError("A new name or a new list of options is required.")
         self._require_feature(FEATURE_PLAYER_FACTORY)
-        arguments: Dict[str, Any] = {"template_id": template_id}
+        arguments: dict[str, Any] = {"template_id": template_id}
         if factory_type is not None:
             arguments["factory_type"] = factory_type
         if name is not None:
@@ -1020,8 +1025,8 @@ class GameClient:
         return self.send_request("FACTORY_TEMPLATE_UPDATE", **arguments)
 
     def delete_factory_template(
-        self, template_id: str, factory_type: Optional[str] = None
-    ) -> Dict[str, Any]:
+        self, template_id: str, factory_type: str | None = None
+    ) -> dict[str, Any]:
         """Deletes a factory template from the server (administrator).
 
         Args:
@@ -1030,7 +1035,7 @@ class GameClient:
         Returns:
             Dict[str, Any]: The ``FACTORY_TEMPLATE_DELETE_RESPONSE`` payload.
         """
-        arguments: Dict[str, Any] = {"template_id": template_id}
+        arguments: dict[str, Any] = {"template_id": template_id}
         if factory_type is not None:
             arguments["factory_type"] = factory_type
         return self._factory_request("FACTORY_TEMPLATE_DELETE", **arguments)
@@ -1038,7 +1043,7 @@ class GameClient:
     # ------------------------------------------------------------------ #
     # Game factories
     # ------------------------------------------------------------------ #
-    def _game_factory_request(self, command: str, **kwargs: Any) -> Dict[str, Any]:
+    def _game_factory_request(self, command: str, **kwargs: Any) -> dict[str, Any]:
         """Sends a request requiring the ``game_factory`` feature.
 
         Args:
@@ -1056,7 +1061,7 @@ class GameClient:
         self._require_feature(FEATURE_GAME_FACTORY)
         return self.send_request(command, **kwargs)
 
-    def list_game_factory_templates(self) -> Dict[str, Any]:
+    def list_game_factory_templates(self) -> dict[str, Any]:
         """Retrieves the game factory templates available on the server.
 
         Returns:
@@ -1067,7 +1072,7 @@ class GameClient:
             "FACTORY_TEMPLATE_LIST", factory_type=FEATURE_GAME_FACTORY
         )
 
-    def get_game_factory_template(self, template_id: str) -> Dict[str, Any]:
+    def get_game_factory_template(self, template_id: str) -> dict[str, Any]:
         """Retrieves the full definition of a game factory template.
 
         Args:
@@ -1083,8 +1088,8 @@ class GameClient:
         )
 
     def create_game_factory_template(
-        self, name: str, options: List[Dict[str, Any]]
-    ) -> Dict[str, Any]:
+        self, name: str, options: list[dict[str, Any]]
+    ) -> dict[str, Any]:
         """Creates a game factory template on the server (administrator).
 
         Args:
@@ -1104,9 +1109,9 @@ class GameClient:
     def update_game_factory_template(
         self,
         template_id: str,
-        name: Optional[str] = None,
-        options: Optional[List[Dict[str, Any]]] = None,
-    ) -> Dict[str, Any]:
+        name: str | None = None,
+        options: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
         """Updates a game factory template on the server (administrator).
 
         Args:
@@ -1123,7 +1128,7 @@ class GameClient:
         """
         if name is None and options is None:
             raise ValueError("A new name or a new list of options is required.")
-        arguments: Dict[str, Any] = {
+        arguments: dict[str, Any] = {
             "template_id": template_id,
             "factory_type": FEATURE_GAME_FACTORY,
         }
@@ -1133,7 +1138,7 @@ class GameClient:
             arguments["options"] = options
         return self._game_factory_request("FACTORY_TEMPLATE_UPDATE", **arguments)
 
-    def delete_game_factory_template(self, template_id: str) -> Dict[str, Any]:
+    def delete_game_factory_template(self, template_id: str) -> dict[str, Any]:
         """Deletes a game factory template from the server (administrator).
 
         Args:
@@ -1149,8 +1154,8 @@ class GameClient:
         )
 
     def get_group_game_factory(
-        self, group_id: str, group_password: Optional[str] = None
-    ) -> Dict[str, Any]:
+        self, group_id: str, group_password: str | None = None
+    ) -> dict[str, Any]:
         """Retrieves the game factory of a group.
 
         A successful request subscribes the session to the
@@ -1164,7 +1169,7 @@ class GameClient:
         Returns:
             Dict[str, Any]: The ``GROUP_FACTORY_GET_RESPONSE`` payload.
         """
-        arguments: Dict[str, Any] = {"group_id": group_id}
+        arguments: dict[str, Any] = {"group_id": group_id}
         if group_password is not None:
             arguments["group_password"] = group_password
         return self._game_factory_request("GROUP_FACTORY_GET", **arguments)
@@ -1172,9 +1177,9 @@ class GameClient:
     def set_group_game_factory(
         self,
         group_id: str,
-        template_id: Optional[str],
-        group_password: Optional[str] = None,
-    ) -> Dict[str, Any]:
+        template_id: str | None,
+        group_password: str | None = None,
+    ) -> dict[str, Any]:
         """Defines, replaces or removes the game factory of a group.
 
         Args:
@@ -1187,7 +1192,7 @@ class GameClient:
         Returns:
             Dict[str, Any]: The ``GROUP_FACTORY_SET_RESPONSE`` payload.
         """
-        arguments: Dict[str, Any] = {"group_id": group_id, "template_id": template_id}
+        arguments: dict[str, Any] = {"group_id": group_id, "template_id": template_id}
         if group_password is not None:
             arguments["group_password"] = group_password
         return self._game_factory_request("GROUP_FACTORY_SET", **arguments)
@@ -1195,9 +1200,9 @@ class GameClient:
     def get_game_factory(
         self,
         game_id: str,
-        password: Optional[str] = None,
-        group_password: Optional[str] = None,
-    ) -> Dict[str, Any]:
+        password: str | None = None,
+        group_password: str | None = None,
+    ) -> dict[str, Any]:
         """Retrieves the player factory of a game.
 
         A successful request subscribes the session to the
@@ -1212,7 +1217,7 @@ class GameClient:
         Returns:
             Dict[str, Any]: The ``GAME_FACTORY_GET_RESPONSE`` payload.
         """
-        arguments: Dict[str, Any] = {"game_id": game_id}
+        arguments: dict[str, Any] = {"game_id": game_id}
         if password is not None:
             arguments["password"] = password
         if group_password is not None:
@@ -1222,11 +1227,11 @@ class GameClient:
     def join_game_with_factory(
         self,
         game_id: str,
-        values: Optional[Dict[str, Any]] = None,
-        password: Optional[str] = None,
-        group_password: Optional[str] = None,
-        is_default: Optional[bool] = None,
-    ) -> Dict[str, Any]:
+        values: dict[str, Any] | None = None,
+        password: str | None = None,
+        group_password: str | None = None,
+        is_default: bool | None = None,
+    ) -> dict[str, Any]:
         """Creates a player from the factory of a game and makes it join the game.
 
         Args:
@@ -1243,7 +1248,7 @@ class GameClient:
         Returns:
             Dict[str, Any]: The ``GAME_FACTORY_JOIN_RESPONSE`` payload.
         """
-        arguments: Dict[str, Any] = {"game_id": game_id}
+        arguments: dict[str, Any] = {"game_id": game_id}
         optional = {
             "values": values,
             "password": password,
@@ -1257,7 +1262,7 @@ class GameClient:
             self.__session_user.players_id.append(player_id)
         return payload
 
-    def save_persistence(self) -> Dict[str, Any]:
+    def save_persistence(self) -> dict[str, Any]:
         """Requests an immediate persistence save on the server.
 
         Sends a ``SERVER_PERSISTENCE_SAVE`` request to the server. The current
@@ -1272,7 +1277,7 @@ class GameClient:
         """
         return self.send_request("SERVER_PERSISTENCE_SAVE")
 
-    def __enter__(self) -> "GameClient":
+    def __enter__(self) -> "Self":
         """Enters the context manager, opening the connection.
 
         Returns:
@@ -1281,7 +1286,12 @@ class GameClient:
         self.connect()
         return self
 
-    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
         """Exits the context manager, closing the connection.
 
         Args:

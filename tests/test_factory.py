@@ -6,6 +6,7 @@ from multiplayer.exceptions import (
     GameAlreadyStartedError,
     GameHasPlayersError,
     GameIsFinishedError,
+    GameIsFullError,
     InvalidOptionValueError,
     LackingOptionError,
     OptionAlreadyExistsError,
@@ -250,7 +251,7 @@ def _chess_game(max_players=None):
 
 
 def test_factory_copies_the_template_with_new_ids():
-    template, game, ids = _chess_game()
+    template, game, _ = _chess_game()
     factory = game.player_factory
     assert isinstance(factory, PlayerFactory)
     assert {i for i, _ in factory.options}.isdisjoint({i for i, _ in template.options})
@@ -323,7 +324,7 @@ def test_factory_create_player_value_errors():
 
 
 def test_join_game_checks_the_factory_constraints():
-    _, game, ids = _chess_game()
+    _, game, _ = _chess_game()
     with pytest.raises(LackingOptionError) as info:
         game.join_game_as_player(Player("x"))
     assert info.value.reason == "ABSENT_FROM_PLAYER"
@@ -344,7 +345,7 @@ def test_join_game_checks_the_factory_constraints():
 def test_create_and_join_player_discards_a_rejected_player():
     _, game, ids = _chess_game(max_players=1)
     game.create_and_join_player({ids["Nick"]: "a"})
-    with pytest.raises(Exception):
+    with pytest.raises(GameIsFullError):
         game.create_and_join_player({ids["Nick"]: "b"})
     assert len(game.players) == 1
     with pytest.raises(PlayerFactoryNotDefinedError):

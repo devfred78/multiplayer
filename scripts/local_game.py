@@ -26,9 +26,8 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from multiplayer.client import GameClient  # noqa: E402
-from multiplayer.server import GameServer  # noqa: E402
-
+from multiplayer.client import GameClient  # noqa: E402, RUF100
+from multiplayer.server import GameServer  # noqa: E402, RUF100
 
 HOST = "127.0.0.1"
 PORT = 65432
@@ -152,7 +151,7 @@ def run_player(index: int, player_count: int, coordination_file: Path) -> None:
             _request(client, "GAME_CONTROL", game_id=game_id, action="STOP")
             print("Game finished normally.", flush=True)
         time.sleep(2)
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001 - keep the demo running after any error
         print(f"{name}: error: {error}", flush=True)
     finally:
         client.disconnect()

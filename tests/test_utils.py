@@ -1,4 +1,11 @@
-from multiplayer.utils import suggest_game_name, suggest_player_name, get_available_categories, register_name_category, unregister_name_category
+from multiplayer.utils import (
+    get_available_categories,
+    register_name_category,
+    suggest_game_name,
+    suggest_player_name,
+    unregister_name_category,
+)
+
 
 def test_suggestions():
     name = suggest_game_name()

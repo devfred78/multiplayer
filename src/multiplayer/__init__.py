@@ -1,6 +1,7 @@
 """Multiplayer package initialization."""
 from enum import Enum
 
+
 class UserRole(Enum):
     """Enumeration for user account roles."""
     PLAYER = "player"

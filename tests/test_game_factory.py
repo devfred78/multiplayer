@@ -1,5 +1,7 @@
 """Tests for game factory templates, group game factories and their protocol messages."""
 import pytest
+from test_client import ServerRunner
+from test_server import _dispatch, _make_session
 
 from multiplayer import OptionType, ParameterFamily, SaveFormat
 from multiplayer.exceptions import (
@@ -17,9 +19,6 @@ from multiplayer.game import (
     PlayerFactoryTemplate,
 )
 from multiplayer.server import AccessLevel, GameServer
-
-from test_client import ServerRunner
-from test_server import _dispatch, _make_session
 
 
 @pytest.fixture

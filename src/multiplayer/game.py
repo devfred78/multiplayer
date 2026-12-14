@@ -6,34 +6,37 @@ import re
 import threading
 import uuid
 import weakref
-from typing import List, Tuple, Dict, Any, Iterable
+from collections.abc import Iterable
+from typing import Any, ClassVar
+
 import bcrypt
-from . import UserRole, GameState, ParameterFamily, OptionType
+
+from . import GameState, OptionType, ParameterFamily, UserRole
 from .exceptions import (
+    GameAlreadyPausedError,
+    GameAlreadyStartedError,
+    GameFactoryNotDefinedError,
     GameHasPlayersError,
+    GameIsFinishedError,
+    GameIsFullError,
+    GameNotFoundError,
+    GameNotFoundInGroupError,
+    GameNotPausedError,
+    GameNotStartedError,
+    GameNotTurnBasedError,
+    GroupHasGamesError,
     GroupNotFoundError,
     InvalidOptionValueError,
     LackingOptionError,
+    NotEnoughPlayersError,
     OptionAlreadyExistsError,
     OptionValueAlreadyGivenError,
+    PasswordError,
     PlayerFactoryNotDefinedError,
-    UserAlreadyExistsError,
+    PlayerFactoryTemplateNotFoundError,
     PlayerNotFoundError,
     PlayerNotFoundInGameError,
-    PasswordError,
-    GameIsFullError,
-    GameAlreadyStartedError,
-    NotEnoughPlayersError,
-    GameIsFinishedError,
-    GameNotStartedError,
-    GameAlreadyPausedError,
-    GameNotPausedError,
-    GameNotTurnBasedError,
-    GameNotFoundError,
-    GameNotFoundInGroupError,
-    GameFactoryNotDefinedError,
-    GroupHasGamesError,
-    PlayerFactoryTemplateNotFoundError,
+    UserAlreadyExistsError,
 )
 
 # Pattern of the runtime constants usable in the default value of an option.
@@ -214,11 +217,11 @@ class Option:
         name: str,
         option_type: OptionType,
         description: str = "",
-        default: bool | int | float | str | None = None,
-        min_value: float | int | None = None,
-        max_value: float | int | None = None,
-        step: float | int = 1,
-        choices: List[str] | Tuple[str, ...] = (),
+        default: bool | float | str | None = None,
+        min_value: float | None = None,
+        max_value: float | None = None,
+        step: float = 1,
+        choices: list[str] | tuple[str, ...] = (),
     ):
         """Initializes a new option.
 
@@ -278,7 +281,7 @@ class Option:
         self.name: str = name
         self.description: str = description
         self._type: OptionType = option_type
-        self._choices: Tuple[str, ...] = tuple(choices)
+        self._choices: tuple[str, ...] = tuple(choices)
         self._step: float | int = step
         self._has_constants: bool = (
             isinstance(default, str) and _CONSTANT_PATTERN.search(default) is not None
@@ -336,7 +339,7 @@ class Option:
         return self._type
 
     @property
-    def choices(self) -> Tuple[str, ...]:
+    def choices(self) -> tuple[str, ...]:
         """The possible choices of the option (LIST options).
 
         Returns:
@@ -468,7 +471,7 @@ class Option:
         value = self._reference() + index * self._step
         return int(value) if self._integer else float(value)
 
-    def _grid_position(self, value: float | int) -> float:
+    def _grid_position(self, value: float) -> float:
         """Returns the (possibly fractional) grid index of a value (RANGE).
 
         Args:
@@ -479,7 +482,7 @@ class Option:
         """
         return (value - self._reference()) / self._step
 
-    def _below_max(self, value: float | int) -> bool:
+    def _below_max(self, value: float) -> bool:
         """Tells whether a value does not exceed ``max_value`` (RANGE).
 
         Args:
@@ -492,7 +495,7 @@ class Option:
             return True
         return not self._integer and math.isclose(value, self._max, rel_tol=_REL_TOL, abs_tol=_ABS_TOL)
 
-    def _above_min(self, value: float | int) -> bool:
+    def _above_min(self, value: float) -> bool:
         """Tells whether a value is not lower than ``min_value`` (RANGE).
 
         Args:
@@ -505,7 +508,7 @@ class Option:
             return True
         return not self._integer and math.isclose(value, self._min, rel_tol=_REL_TOL, abs_tol=_ABS_TOL)
 
-    def _on_grid(self, value: float | int) -> bool:
+    def _on_grid(self, value: float) -> bool:
         """Tells whether a value matches a ``step`` increment (RANGE).
 
         Args:
@@ -602,7 +605,7 @@ class Option:
         """
         return math.floor(self._grid_position(self._max) + _ABS_TOL) + 1  # type: ignore[arg-type]
 
-    def _random_range_value(self, exclusions: List[Any]) -> float | int | None:
+    def _random_range_value(self, exclusions: list[Any]) -> float | int | None:
         """Draws a possible value of a bounded RANGE option at random.
 
         Args:
@@ -628,7 +631,7 @@ class Option:
                 return value
         return None
 
-    def _constant_value(self, name: str, context: Dict[str, str]) -> str:
+    def _constant_value(self, name: str, context: dict[str, str]) -> str:
         """Returns the textual value of a runtime constant.
 
         Args:
@@ -648,8 +651,8 @@ class Option:
 
     def evaluate_default(
         self,
-        context: Dict[str, str] | None = None,
-        exclusions: List[Any] | None = None,
+        context: dict[str, str] | None = None,
+        exclusions: list[Any] | None = None,
     ) -> Any:
         """Provides the default value, after evaluation of the runtime constants.
 
@@ -693,7 +696,7 @@ class Option:
     # ------------------------------------------------------------------ #
     # Dictionary representation
     # ------------------------------------------------------------------ #
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """Provides a dictionary representation of the option.
 
         Returns:
@@ -712,7 +715,7 @@ class Option:
         }
 
     @classmethod
-    def from_dict(cls, data: Dict[str, Any]) -> "Option":
+    def from_dict(cls, data: dict[str, Any]) -> "Option":
         """Creates an option from its dictionary representation.
 
         Args:
@@ -781,7 +784,7 @@ class OptionEntry:
     flag and frozen key. Entries are immutable.
     """
 
-    __slots__ = ("_option", "_unicity", "_player_attribute", "_key", "_hide")
+    __slots__ = ("_hide", "_key", "_option", "_player_attribute", "_unicity")
     _option: Option
     _unicity: bool
     _player_attribute: str | ParameterFamily
@@ -918,7 +921,7 @@ class OptionEntry:
         """
         return self._option.ID
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """Provides a dictionary representation of the registered option.
 
         Returns:
@@ -943,7 +946,7 @@ class OptionEntry:
         return data
 
     @classmethod
-    def from_dict(cls, data: Dict[str, Any], is_game: bool = False) -> "OptionEntry":
+    def from_dict(cls, data: dict[str, Any], is_game: bool = False) -> "OptionEntry":
         """Creates an entry from its dictionary representation.
 
         Args:
@@ -1009,8 +1012,8 @@ class Player:
         """
         self._id: str = str(uuid.uuid4())
         self.name: str = name
-        self.static_state: Dict[str, Any] = {}
-        self.dynamic_state: Dict[str, Any] = {}
+        self.static_state: dict[str, Any] = {}
+        self.dynamic_state: dict[str, Any] = {}
 
         for key, value in kwargs.items():
             if isinstance(value, tuple) and len(value) == 2 and isinstance(value[0], ParameterFamily):
@@ -1096,7 +1099,7 @@ class PlayerFactoryTemplate:
             raise TypeError(f"The name of a template must be a string, got {name!r}.")
         self._id: str = str(uuid.uuid4())
         self.name: str = name
-        self._entries: List[OptionEntry] = []
+        self._entries: list[OptionEntry] = []
         self.__class__._registry[self._id] = self
 
     @property
@@ -1109,7 +1112,7 @@ class PlayerFactoryTemplate:
         return self._id
 
     @property
-    def options(self) -> List[Tuple[str, str]]:
+    def options(self) -> list[tuple[str, str]]:
         """The IDs and names of the options of the template.
 
         Returns:
@@ -1270,7 +1273,7 @@ class PlayerFactoryTemplate:
         """
         self._entries.remove(self._find(option_id))
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """Provides a dictionary representation of the template.
 
         Returns:
@@ -1283,7 +1286,7 @@ class PlayerFactoryTemplate:
         }
 
     @classmethod
-    def from_dict(cls, data: Dict[str, Any]) -> "PlayerFactoryTemplate":
+    def from_dict(cls, data: dict[str, Any]) -> "PlayerFactoryTemplate":
         """Creates a template from its dictionary representation.
 
         The creation is atomic: if one of the options is rejected, no template
@@ -1311,9 +1314,8 @@ class PlayerFactoryTemplate:
             raise TypeError(f"The options of a template must be a list, got {options!r}.")
         template = cls(data["name"])
         template_id = data.get("template_id")
-        if template_id is not None:
-            if not isinstance(template_id, str):
-                raise TypeError(f"template_id must be a string, got {template_id!r}.")
+        if template_id is not None and not isinstance(template_id, str):
+            raise TypeError(f"template_id must be a string, got {template_id!r}.")
         for item in options:
             template._add_entry(OptionEntry.from_dict(item))
         # The restored ID is only registered once every option is accepted, so
@@ -1347,7 +1349,7 @@ class PlayerFactory:
             raise TypeError(f"A PlayerFactoryTemplate instance is required, got {template!r}.")
         self._id: str = str(uuid.uuid4())
         self._game_id: str = game_id
-        self._entries: List[OptionEntry] = [
+        self._entries: list[OptionEntry] = [
             OptionEntry(
                 entry._option._copy(keep_id=False),
                 entry.player_attribute,
@@ -1377,7 +1379,7 @@ class PlayerFactory:
         return self._game_id
 
     @property
-    def options(self) -> List[Tuple[str, str]]:
+    def options(self) -> list[tuple[str, str]]:
         """The IDs and names of the options of the factory.
 
         Returns:
@@ -1405,7 +1407,7 @@ class PlayerFactory:
                 return entry
         raise KeyError(option_id)
 
-    def _game_players(self) -> List[Player]:
+    def _game_players(self) -> list[Player]:
         """Returns the players of the associated game.
 
         Returns:
@@ -1418,7 +1420,7 @@ class PlayerFactory:
         return [player for player in players if player is not None]
 
     @staticmethod
-    def _read_value(player: Player, entry: OptionEntry) -> Tuple[bool, Any]:
+    def _read_value(player: Player, entry: OptionEntry) -> tuple[bool, Any]:
         """Reads the value of an option carried by a player.
 
         Args:
@@ -1453,7 +1455,7 @@ class PlayerFactory:
         except TypeError:
             return value
 
-    def _exclusions(self, entry: OptionEntry, ignored_player_id: str | None = None) -> List[Any]:
+    def _exclusions(self, entry: OptionEntry, ignored_player_id: str | None = None) -> list[Any]:
         """Computes the values excluded for an option.
 
         Args:
@@ -1467,7 +1469,7 @@ class PlayerFactory:
         """
         if not entry.unicity:
             return []
-        exclusions: List[Any] = []
+        exclusions: list[Any] = []
         for player in self._game_players():
             if player.ID == ignored_player_id:
                 continue
@@ -1479,7 +1481,7 @@ class PlayerFactory:
                 exclusions.append(value)
         return exclusions
 
-    def _next_value(self, option: Option, value: Any, exclusions: List[Any]) -> Any:
+    def _next_value(self, option: Option, value: Any, exclusions: list[Any]) -> Any:
         """Returns the next available value after an excluded value.
 
         Args:
@@ -1531,8 +1533,8 @@ class PlayerFactory:
     def _proposed_value(
         self,
         entry: OptionEntry,
-        context: Dict[str, str] | None,
-        exclusions: List[Any],
+        context: dict[str, str] | None,
+        exclusions: list[Any],
     ) -> Any:
         """Computes the proposed value of an option.
 
@@ -1611,7 +1613,7 @@ class PlayerFactory:
     # ------------------------------------------------------------------ #
     # Public methods
     # ------------------------------------------------------------------ #
-    def get_option(self, option_id: str, context: Dict[str, str] | None = None) -> Dict[str, Any]:
+    def get_option(self, option_id: str, context: dict[str, str] | None = None) -> dict[str, Any]:
         """Provides an option of the factory with its exclusions and proposed value.
 
         Args:
@@ -1634,7 +1636,7 @@ class PlayerFactory:
             "proposed_value": self._proposed_value(entry, context, exclusions),
         }
 
-    def player_values(self, player: Player) -> List[Dict[str, Any]]:
+    def player_values(self, player: Player) -> list[dict[str, Any]]:
         """Provides the values a player holds for the options of the factory.
 
         Args:
@@ -1670,8 +1672,8 @@ class PlayerFactory:
 
     def create_player(
         self,
-        values: Dict[str, Any] | None = None,
-        context: Dict[str, str] | None = None,
+        values: dict[str, Any] | None = None,
+        context: dict[str, str] | None = None,
     ) -> Player:
         """Creates a player from the values chosen for the options.
 
@@ -1704,7 +1706,7 @@ class PlayerFactory:
             if key not in known:
                 raise InvalidOptionValueError(key, value, "UNKNOWN_OPTION")
 
-        assignments: List[Tuple[OptionEntry, Any]] = []
+        assignments: list[tuple[OptionEntry, Any]] = []
         for entry in self._entries:
             option_id = entry._option_id
             exclusions = self._exclusions(entry)
@@ -1731,7 +1733,7 @@ class PlayerFactory:
                 player.dynamic_state[entry.key] = value
         return player
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """Provides a dictionary representation of the factory.
 
         Returns:
@@ -1743,7 +1745,7 @@ class PlayerFactory:
         }
 
     @classmethod
-    def from_dict(cls, data: Dict[str, Any], game_id: str) -> "PlayerFactory":
+    def from_dict(cls, data: dict[str, Any], game_id: str) -> "PlayerFactory":
         """Recreates a factory from its dictionary representation.
 
         Reserved for the restoration of a saved game.
@@ -1832,7 +1834,7 @@ class GameFactoryTemplate(PlayerFactoryTemplate):
         self._add_entry(OptionEntry(option, game_attribute, unicity, hide=hide, is_game=True))
 
     @classmethod
-    def from_dict(cls, data: Dict[str, Any]) -> "GameFactoryTemplate":
+    def from_dict(cls, data: dict[str, Any]) -> "GameFactoryTemplate":
         """Creates a template from its dictionary representation.
 
         The creation is atomic: if one of the options is rejected, no template
@@ -1860,9 +1862,8 @@ class GameFactoryTemplate(PlayerFactoryTemplate):
             raise TypeError(f"The options of a template must be a list, got {options!r}.")
         template = cls(data["name"])
         template_id = data.get("template_id")
-        if template_id is not None:
-            if not isinstance(template_id, str):
-                raise TypeError(f"template_id must be a string, got {template_id!r}.")
+        if template_id is not None and not isinstance(template_id, str):
+            raise TypeError(f"template_id must be a string, got {template_id!r}.")
         for item in options:
             template._add_entry(OptionEntry.from_dict(item, is_game=True))
         # The restored ID is only registered once every option is accepted, so
@@ -1899,7 +1900,7 @@ class GameFactory:
         self._id: str = str(uuid.uuid4())
         self._group_id: str = group_id
         self._template_id: str | None = template.ID
-        self._entries: List[OptionEntry] = [
+        self._entries: list[OptionEntry] = [
             OptionEntry(
                 entry._option._copy(keep_id=False),
                 entry.player_attribute,
@@ -1932,7 +1933,7 @@ class GameFactory:
         return self._template_id
 
     @property
-    def options(self) -> List[Tuple[str, str]]:
+    def options(self) -> list[tuple[str, str]]:
         """The IDs and names of the options of the factory."""
         return [(entry._option.ID, entry._option.name) for entry in self._entries]
 
@@ -1961,14 +1962,14 @@ class GameFactory:
             raise GroupNotFoundError(self._group_id)
         return group
 
-    def _group_games(self) -> List["Game"]:
+    def _group_games(self) -> list["Game"]:
         """Returns the existing games of the associated group."""
         group = self._group()
         games = (Game.get_by_id(game_id) for game_id in group.games)
         return [game for game in games if game is not None]
 
     @staticmethod
-    def _read_value(game: "Game", entry: OptionEntry) -> Tuple[bool, Any]:
+    def _read_value(game: "Game", entry: OptionEntry) -> tuple[bool, Any]:
         """Reads the value of an option carried by a game.
 
         Password attributes are hashes and cannot be read back, so they are
@@ -2005,11 +2006,11 @@ class GameFactory:
         """Converts and validates a value for an option."""
         return PlayerFactory._checked_value(entry, value)
 
-    def _exclusions(self, entry: OptionEntry, ignored_game_id: str | None = None) -> List[Any]:
+    def _exclusions(self, entry: OptionEntry, ignored_game_id: str | None = None) -> list[Any]:
         """Computes the values excluded for an option from the games of the group."""
         if not entry.unicity:
             return []
-        exclusions: List[Any] = []
+        exclusions: list[Any] = []
         for game in self._group_games():
             if game.ID == ignored_game_id:
                 continue
@@ -2024,8 +2025,8 @@ class GameFactory:
     def _proposed_value(
         self,
         entry: OptionEntry,
-        context: Dict[str, str] | None,
-        exclusions: List[Any],
+        context: dict[str, str] | None,
+        exclusions: list[Any],
     ) -> Any:
         """Computes the proposed value of an option.
 
@@ -2083,7 +2084,7 @@ class GameFactory:
     # ------------------------------------------------------------------ #
     # Public methods
     # ------------------------------------------------------------------ #
-    def get_option(self, option_id: str, context: Dict[str, str] | None = None) -> Dict[str, Any]:
+    def get_option(self, option_id: str, context: dict[str, str] | None = None) -> dict[str, Any]:
         """Provides an option of the factory with its exclusions and proposed value.
 
         Raises:
@@ -2100,8 +2101,8 @@ class GameFactory:
 
     def create_game(
         self,
-        values: Dict[str, Any] | None = None,
-        context: Dict[str, str] | None = None,
+        values: dict[str, Any] | None = None,
+        context: dict[str, str] | None = None,
     ) -> "Game":
         """Creates a game from the values chosen for the options.
 
@@ -2129,7 +2130,7 @@ class GameFactory:
             if key not in known:
                 raise InvalidOptionValueError(key, value, "UNKNOWN_OPTION")
 
-        assignments: List[Tuple[OptionEntry, Any]] = []
+        assignments: list[tuple[OptionEntry, Any]] = []
         for entry in self._entries:
             option_id = entry._option_id
             exclusions = self._exclusions(entry)
@@ -2146,7 +2147,7 @@ class GameFactory:
                     raise OptionValueAlreadyGivenError(option_id, value)
             assignments.append((entry, value))
 
-        arguments: Dict[str, Any] = {}
+        arguments: dict[str, Any] = {}
         player_template: PlayerFactoryTemplate | None = None
         for entry, value in assignments:
             attribute = entry.player_attribute
@@ -2162,7 +2163,7 @@ class GameFactory:
             game.create_player_factory(player_template)
         return game
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """Provides a dictionary representation of the factory."""
         return {
             "factory_id": self._id,
@@ -2171,7 +2172,7 @@ class GameFactory:
         }
 
     @classmethod
-    def from_dict(cls, data: Dict[str, Any], group_id: str) -> "GameFactory":
+    def from_dict(cls, data: dict[str, Any], group_id: str) -> "GameFactory":
         """Recreates a factory from its dictionary representation.
 
         Raises:
@@ -2226,7 +2227,7 @@ class User:
         email (str): The email address of the account.
         role (UserRole): The role/permission level of the account.
     """
-    _existing_usernames: set[str] = set()
+    _existing_usernames: ClassVar[set[str]] = set()
 
     def __init__(self, username: str, password: str, email: str = ""):
         """Initializes a new user account.
@@ -2247,8 +2248,8 @@ class User:
         self._hash: str = bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode()
         self.email: str = email
         self.role: UserRole = UserRole.PLAYER
-        self._groups_id: List[str] = []
-        self._players_id: List[str] = []
+        self._groups_id: list[str] = []
+        self._players_id: list[str] = []
         
         User._existing_usernames.add(username)
 
@@ -2280,7 +2281,7 @@ class User:
         return self._hash
 
     @property
-    def groups_id(self) -> List[str]:
+    def groups_id(self) -> list[str]:
         """The list of group IDs for which the user is an administrator.
 
         This is only relevant if the user's role is GROUP_ADMIN.
@@ -2291,7 +2292,7 @@ class User:
         return self._groups_id
 
     @property
-    def players_id(self) -> List[str]:
+    def players_id(self) -> list[str]:
         """The IDs of the active players created while the user was logged in.
 
         A player is active when it is associated with an unfinished game (as a
@@ -2373,14 +2374,14 @@ class Game:
             else (self._hash if password else None)
         )
         self._turn_based: bool = turn_based
-        self._players: List[str] = []
-        self._observers: List[str] = []
+        self._players: list[str] = []
+        self._observers: list[str] = []
         self._game_state: GameState = GameState.PENDING
         self._player_factory: PlayerFactory | None = None
         self._player_factory_template_id: str | None = None
         self._lock: threading.RLock = threading.RLock()
-        self.static_state: Dict[str, Any] = {}
-        self.dynamic_state: Dict[str, Any] = {}
+        self.static_state: dict[str, Any] = {}
+        self.dynamic_state: dict[str, Any] = {}
 
         for key, value in kwargs.items():
             if isinstance(value, tuple) and len(value) == 2 and isinstance(value[0], ParameterFamily):
@@ -2477,7 +2478,7 @@ class Game:
         return self._min_players
 
     @property
-    def players(self) -> Tuple[str, ...]:
+    def players(self) -> tuple[str, ...]:
         """The IDs of the players currently in the game, in turn order.
 
         Returns:
@@ -2486,7 +2487,7 @@ class Game:
         return tuple(self._players)
 
     @property
-    def observers(self) -> Tuple[str, ...]:
+    def observers(self) -> tuple[str, ...]:
         """The IDs of the observers currently watching the game.
 
         Returns:
@@ -2617,9 +2618,9 @@ class Game:
 
     def create_and_join_player(
         self,
-        values: Dict[str, Any] | None = None,
+        values: dict[str, Any] | None = None,
         password: str | None = None,
-        context: Dict[str, str] | None = None,
+        context: dict[str, str] | None = None,
     ) -> Player:
         """Creates a player from the factory of the game and adds it as a player.
 
@@ -2850,8 +2851,8 @@ class GameGroup:
         """
         self._id: str = str(uuid.uuid4())
         self.name: str = name
-        self._games: List[str] = []
-        self.parameters: Dict[str, Any] = kwargs
+        self._games: list[str] = []
+        self.parameters: dict[str, Any] = kwargs
         self._hash: str | None = (
             bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode()
             if password else None
@@ -2866,7 +2867,7 @@ class GameGroup:
         return self._id
 
     @property
-    def games(self) -> Tuple[str, ...]:
+    def games(self) -> tuple[str, ...]:
         """The IDs of the games currently in the group."""
         return tuple(self._games)
 
@@ -2973,8 +2974,8 @@ class GameGroup:
 
     def create_and_add_game(
         self,
-        values: Dict[str, Any] | None = None,
-        context: Dict[str, str] | None = None,
+        values: dict[str, Any] | None = None,
+        context: dict[str, str] | None = None,
         password: str | None = None,
     ) -> Game:
         """Creates a game from the factory and adds it to the group atomically.
@@ -3014,7 +3015,7 @@ class GameGroup:
                 raise GameNotFoundInGroupError(g_id)
             self._games.remove(g_id)
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """Provides a dictionary representation of the group and its factory."""
         return {
             "group_id": self._id,
@@ -3028,7 +3029,7 @@ class GameGroup:
         }
 
     @classmethod
-    def from_dict(cls, data: Dict[str, Any]) -> "GameGroup":
+    def from_dict(cls, data: dict[str, Any]) -> "GameGroup":
         """Recreates a group from its dictionary representation."""
         if not isinstance(data, dict):
             raise TypeError(f"A group representation must be a dictionary, got {data!r}.")

@@ -1707,6 +1707,7 @@ The group administrator and server administrator do not need to provide it.
 | `payload.games[].max_observers` | `number` | - | Maximum number of observers (or `null` for unlimited). |
 | `payload.games[].requires_password` | `boolean` | - | `true` if a password is required to join. |
 | `payload.games[].has_player_factory` | `boolean` | - | `true` if the game has a player factory. The client can then offer a player creation form (see `GAME_FACTORY_GET` and `GAME_FACTORY_JOIN`). Minimum revision: 2.1 (`player_factory` feature). |
+| `payload.games[].creator` | `string \| null` | - | Username of the authenticated user who created the game, or `null` when unknown. |
 | `payload.error_code` | `string` | No | Error code in case of failure (see table below). |
 | `payload.message` | `string` | Yes | Information or error message. |
 

@@ -2301,6 +2301,7 @@ class GameServer:
             "max_observers": getattr(game, "_max_observers", None),
             "requires_password": game.hash is not None,
             "has_player_factory": game.player_factory is not None,
+            "creator": self._game_creator_user.get(game.ID),
         }
 
     def _resolve_player(

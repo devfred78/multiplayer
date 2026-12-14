@@ -26,8 +26,8 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from multiplayer.client import GameClient  # noqa: E402, RUF100
-from multiplayer.server import GameServer  # noqa: E402, RUF100
+from multiplayer.client import GameClient
+from multiplayer.server import GameServer
 
 HOST = "127.0.0.1"
 PORT = 65432

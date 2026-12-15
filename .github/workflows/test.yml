@@ -11,15 +11,30 @@ on:
       release_tag:
         required: false
         type: string
+      os:
+        description: JSON list of runner labels to test on
+        required: false
+        type: string
+
+# Cancel superseded runs on branches and PRs, but never a release run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
   test:
     name: Test on ${{ matrix.os }} / ${{ matrix.python-version }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     strategy:
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: ${{ fromJSON(inputs.os || '["ubuntu-latest","windows-latest","macos-latest"]') }}
         python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
+        exclude:
+          # macOS runners are scarce: only test the oldest and newest Python.
+          - { os: macos-latest, python-version: "3.11" }
+          - { os: macos-latest, python-version: "3.12" }
+          - { os: macos-latest, python-version: "3.13" }
 
     steps:
       - uses: actions/checkout@v4

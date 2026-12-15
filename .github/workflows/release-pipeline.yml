@@ -64,6 +64,8 @@ jobs:
     uses: ./.github/workflows/test.yml
     with:
       release_tag: ${{ inputs.release_tag || github.ref_name }}
+      # macOS is covered on main and PRs; it must not block a release.
+      os: '["ubuntu-latest","windows-latest"]'
     secrets: inherit
 
   release:

@@ -658,7 +658,7 @@ Each message introduced by a minor revision is flagged in its description by the
 | 2.1 | Player factories: factory template management messages (`FACTORY_TEMPLATE_LIST`, `FACTORY_TEMPLATE_GET`, `FACTORY_TEMPLATE_CREATE`, `FACTORY_TEMPLATE_UPDATE`, `FACTORY_TEMPLATE_DELETE`), consultation of the player factory of a game and creation of a player from it (`GAME_FACTORY_GET`, `GAME_FACTORY_JOIN`), `GAME_FACTORY_UPDATED` notification, `factory_template_id` field of `GAME_CREATE`, `has_player_factory` field of `GAME_LIST_RESPONSE`, checks of the factory options and `details` field of `GAME_JOIN_RESPONSE`, `static_attributes` and `dynamic_attributes` fields of `PLAYER_CREATE`, and associated error codes (`FACTORY_TEMPLATE_NOT_FOUND`, `INVALID_OPTION`, `INVALID_OPTION_VALUE`, `LACKING_OPTION`, `NO_PLAYER_FACTORY`, `OPTION_ALREADY_EXISTS`, `OPTION_VALUE_ALREADY_GIVEN`). Game factories: `factory_type` field of the `FACTORY_TEMPLATE_*` messages, `game_factory_template_id` field of `GROUP_CREATE`, `GROUP_FACTORY_SET` and `GROUP_FACTORY_GET` requests, `game_factory_values` field of `GAME_CREATE`, `GAME_CREATION_FACTORY_UPDATED` notification, `has_game_factory` field of `GROUP_LIST_RESPONSE` and `GROUP_FACTORY_SET_RESPONSE`, `game_factory_template_id` field of `GROUP_LIST_RESPONSE`, `template_id` field of `GROUP_FACTORY_GET_RESPONSE`, and associated error codes (`GROUP_HAS_GAMES`, `NO_GAME_FACTORY`). Revision announcement: `PROTOCOL_INFO` request and `revision` field of `DISCOVERY_RESPONSE`. |
 
 | 2.2 | Deletion of finished games: `GAME_DELETE` request, `GAME_DELETED` notification, `finished_game_deletion_allowed` and `finished_game_deletion_authority` fields of `SERVER_CONFIG_GET_RESPONSE` and `SERVER_CONFIG_SET`, and associated error codes (`GAME_NOT_FINISHED`). |
-| 2.3 | Deletion of games which have not started yet: `GAME_DELETE_PENDING` request, `pending_game_deletion_allowed` and `pending_game_deletion_authority` fields of `SERVER_CONFIG_GET_RESPONSE` and `SERVER_CONFIG_SET`, and associated error codes (`GAME_NOT_PENDING`). |
+| 2.3 | Deletion of games which have not started yet: `GAME_DELETE_PENDING` request, `pending_game_deletion_allowed` and `pending_game_deletion_authority` fields of `SERVER_CONFIG_GET_RESPONSE` and `SERVER_CONFIG_SET`, and associated error codes (`GAME_NOT_PENDING`). `creator` field of the games of `GAME_LIST_RESPONSE`. The `USER_LIST_ALL` request, previously reserved to `ADMIN`, is now available from the `BASE` level. |
 
 Compatibility between revisions 2.0 and 2.1: a revision 2.0 client keeps working with a revision 2.1 server. However, it can only join as a player a game that has a player factory (`GAME_JOIN`) if its player carries the values expected by the factory; otherwise, it receives one of the error codes `LACKING_OPTION`, `INVALID_OPTION_VALUE` or `OPTION_VALUE_ALREADY_GIVEN`, which it handles like any other error. A revision 2.1 client connected to a revision 2.0 server must not use the messages introduced by revision 2.1: the server would respond `UNKNOWN_TYPE`, and would ignore the new optional fields. A revision 2.1 client must only use the game factory messages and fields if the server announces the `game_factory` feature in its `features` list.
 
@@ -1674,7 +1674,8 @@ The group administrator and server administrator do not need to provide it.
         "observers_count": 3,
         "max_observers": 10,
         "requires_password": true,
-        "has_player_factory": true
+        "has_player_factory": true,
+        "creator": "alice"
       }
     ]
   }
@@ -4087,7 +4088,7 @@ Retrieves the exhaustive list of games (active and completed) belonging to a giv
 
 ## Server administration messages
 
-This section describes messages reserved for administrators for overall server, user, and resource management.
+This section describes messages reserved for administrators for overall server, user, and resource management. The only exception is `USER_LIST_ALL`, which is available from the `BASE` level (an unauthenticated client at the `OPEN` level is refused).
 
 #### Summary table
 

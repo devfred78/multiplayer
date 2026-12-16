@@ -375,11 +375,22 @@ def test_connect_retrieves_the_protocol_revision(server):
     assert client.server_revision is None and client.server_features == ()
     client.connect()
     try:
-        assert client.server_revision == "2.3"
+        assert client.server_revision == "2.4"
         assert client.server_features == ("player_factory", "game_factory")
     finally:
         client.disconnect()
     assert client.server_revision is None and client.server_features == ()
+
+
+def test_connect_retrieves_the_instance_id(server):
+    client = GameClient(host="127.0.0.1", port=server.port)
+    assert client.server_instance_id is None
+    client.connect()
+    try:
+        assert client.server_instance_id is not None
+    finally:
+        client.disconnect()
+    assert client.server_instance_id is None
 
 
 def test_connect_to_a_revision_2_0_server():

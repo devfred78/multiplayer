@@ -536,6 +536,7 @@ Get-NetFirewallRule -DisplayName "Multiplayer*"
 | `--persistence-path` | — | Save file |
 | `--persistence-periodicity` | `0` | Seconds between saves; recommended: `60` |
 | `--garbage-collection-periodicity` | `900` | Seconds between cleanups of inactive players |
+| `--instance-id` | generated once | Permanent identifier (UUID) of the server, stored in the save file: persistence must be enabled for it to be kept from one start to the next |
 
 ---
 

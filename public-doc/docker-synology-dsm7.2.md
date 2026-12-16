@@ -454,7 +454,11 @@ To verify persistence:
 3. reconnect the client: the player should still be present.
 
 As long as `/volume1/docker/multiplayer/data` remains mounted at `/app/data`,
-data survives container recreation and image updates.
+data survives container recreation and image updates. The permanent identifier
+of the server (`instance_id`, announced to clients) is stored in the same save
+file: it stays the same as long as the volume is kept. If the volume is lost or
+the data are restored on a new installation, pass the former identifier with
+`--instance-id`.
 
 ---
 
@@ -770,6 +774,7 @@ project environment.
 | `--persistence-path` | `/app/data/server_data.db` in the image | Save file |
 | `--persistence-periodicity` | `0` | Seconds between saves; recommended: `60` |
 | `--garbage-collection-periodicity` | project default | Seconds between cleanups of inactive players |
+| `--instance-id` | generated once | Permanent identifier (UUID) of the server; normally stored in the save file, so keep the `data` volume |
 
 ---
 

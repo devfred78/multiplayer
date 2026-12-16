@@ -81,6 +81,24 @@ NOTIFICATION_TYPES = frozenset(
 )
 
 
+def _clean_instance_id(value: object) -> str | None:
+    """Validates an instance identifier announced by a server.
+
+    Args:
+        value (object): The raw value received.
+
+    Returns:
+        str | None: The identifier as a canonical UUID string, or ``None`` if
+        the value is missing or is not a valid UUID.
+    """
+    if not isinstance(value, str):
+        return None
+    try:
+        return str(uuid.UUID(value.strip()))
+    except ValueError:
+        return None
+
+
 def _build_user_from_payload(payload: dict[str, Any]) -> User:
     """Builds a local :class:`User` from a successful ``AUTH_RESPONSE`` payload.
 
@@ -130,6 +148,9 @@ class GameClient:
             server, ``None`` while not connected.
         server_features (tuple[str, ...]): The optional protocol features
             offered by the server.
+        server_instance_id (str | None): The permanent identifier of the
+            server instance, ``None`` while not connected or when the server
+            does not announce one (revision 2.3 or earlier).
     """
 
     def __init__(
@@ -175,6 +196,7 @@ class GameClient:
         self.__session_user: User | None = None
         self.__server_revision: str | None = None
         self.__server_features: tuple[str, ...] = ()
+        self.__server_instance_id: str | None = None
 
     # ------------------------------------------------------------------ #
     # Read-only properties
@@ -197,6 +219,21 @@ class GameClient:
             tuple[str, ...]: The features (e.g. ``("player_factory",)``).
         """
         return self.__server_features
+
+    @property
+    def server_instance_id(self) -> str | None:
+        """The permanent identifier of the server instance.
+
+        Unlike the host, the port or the name, this identifier does not change
+        when the server is moved, renamed or updated, so it can be used to
+        recognise a server already known.
+
+        Returns:
+            str | None: The identifier (a UUID string), or ``None`` while not
+            connected or if the server (revision 2.3 or earlier) does not
+            announce one.
+        """
+        return self.__server_instance_id
 
     @property
     def tls_ca_path(self) -> Path | None:
@@ -370,6 +407,7 @@ class GameClient:
                     "use_tls": message.get("use_tls", False),
                     "password_required": message.get("password_required", False),
                     "revision": message.get("revision") or BASE_REVISION,
+                    "instance_id": _clean_instance_id(message.get("instance_id")),
                 }
                 key = (info["host"], info["port"])
                 if key in seen:
@@ -436,6 +474,7 @@ class GameClient:
         features = payload.get("features")
         if payload.get("success") is True and isinstance(revision, str):
             self.__server_revision = revision
+            self.__server_instance_id = _clean_instance_id(payload.get("instance_id"))
             self.__server_features = tuple(
                 feature for feature in (features if isinstance(features, list) else [])
                 if isinstance(feature, str)
@@ -444,6 +483,7 @@ class GameClient:
             # A revision 2.0 server does not know PROTOCOL_INFO (UNKNOWN_TYPE).
             self.__server_revision = BASE_REVISION
             self.__server_features = ()
+            self.__server_instance_id = None
 
     def _require_feature(self, feature: str) -> None:
         """Checks that the server offers a protocol feature.
@@ -480,6 +520,7 @@ class GameClient:
         self.__session_user = None
         self.__server_revision = None
         self.__server_features = ()
+        self.__server_instance_id = None
         sock = self.__socket
         self.__socket = None
         if sock is not None:

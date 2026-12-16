@@ -1506,12 +1506,12 @@ def test_protocol_info_is_available_at_open_level():
     assert response["type"] == "PROTOCOL_INFO_RESPONSE"
     assert response["payload"]["success"] is True
     assert response["payload"]["version"] == 2
-    assert response["payload"]["revision"] == "2.3"
+    assert response["payload"]["revision"] == "2.4"
     assert response["payload"]["features"] == ["player_factory", "game_factory"]
 
 
 def test_discovery_response_announces_the_revision():
-    assert GameServer().build_discovery_response()["revision"] == "2.3"
+    assert GameServer().build_discovery_response()["revision"] == "2.4"
 
 
 def test_player_create_with_static_and_dynamic_attributes():
@@ -2410,3 +2410,143 @@ def test_deleting_a_grouped_pending_game_notifies_the_group_and_updates_the_fact
     )
     assert any(message.get("type") == "GAME_DELETED" for message in messages)
 
+
+
+# --------------------------------------------------------------------------- #
+# Protocol revision 2.4: permanent instance identifier
+# --------------------------------------------------------------------------- #
+def test_instance_id_is_a_generated_uuid():
+    first, second = GameServer(), GameServer()
+    assert str(uuid.UUID(first.instance_id)) == first.instance_id
+    assert first.instance_id != second.instance_id
+
+
+def test_explicit_instance_id_is_normalized_and_validated():
+    identifier = "0F8FAD5B-D9CB-469F-A165-70867728950E"
+    assert GameServer(instance_id=identifier).instance_id == identifier.lower()
+    with pytest.raises(ValueError):
+        GameServer(instance_id="not-a-uuid")
+
+
+def test_instance_id_is_announced_to_clients():
+    server = GameServer(password="secret")
+    assert server.build_discovery_response()["instance_id"] == server.instance_id
+    open_session, _ = _make_session(server, AccessLevel.OPEN)
+    info = _dispatch(server, open_session, "PROTOCOL_INFO")
+    assert info["payload"]["instance_id"] == server.instance_id
+    admin_session, _ = _make_session(server, AccessLevel.ADMIN)
+    server_info = _dispatch(server, admin_session, "SERVER_INFO_GET")
+    assert server_info["payload"]["info"]["instance_id"] == server.instance_id
+
+
+@pytest.mark.parametrize("save_format", [SaveFormat.JSON, SaveFormat.SQLITE])
+def test_instance_id_survives_restarts_and_changes_of_configuration(tmp_path, save_format):
+    path = tmp_path / "server.data"
+
+    async def run_once(**kwargs):
+        server = GameServer(
+            port=0, persistence_mode=save_format, persistence_path=path, **kwargs
+        )
+        await server.start()
+        try:
+            return server.instance_id
+        finally:
+            await server.stop()
+
+    first = asyncio.run(run_once(name="Before"))
+    # Another name and another port, like a new version of the container.
+    assert asyncio.run(run_once(name="After", host="127.0.0.1")) == first
+    assert asyncio.run(run_once()) == first
+
+
+def test_instance_id_is_recorded_at_start_without_waiting_for_a_save(tmp_path):
+    path = tmp_path / "server.json"
+
+    async def exercise():
+        server = GameServer(port=0, persistence_mode=SaveFormat.JSON, persistence_path=path)
+        await server.start()
+        try:
+            # Read while the server is running, as after a crash.
+            recorded = Save(path, SaveFormat.JSON).load_server_config()["instance_id"]
+            assert recorded == server.instance_id
+        finally:
+            await server.stop()
+
+    asyncio.run(exercise())
+
+
+def test_instance_id_is_found_again_when_persistence_is_enabled_at_runtime(tmp_path):
+    path = tmp_path / "runtime.json"
+
+    async def exercise():
+        server = GameServer(port=0, persistence_path=path)
+        await server.start()
+        try:
+            admin_session, _ = _make_session(server, level=AccessLevel.ADMIN)
+            await _dispatch_async(
+                server, admin_session, "SERVER_CONFIG_SET", {"persistence_enabled": True}
+            )
+            identifier = server.instance_id
+        finally:
+            await server.stop()
+        restarted = GameServer(port=0, persistence_path=path)
+        await restarted.start()
+        try:
+            assert restarted.instance_id == identifier
+        finally:
+            await restarted.stop()
+
+    asyncio.run(exercise())
+
+
+def test_explicit_instance_id_replaces_the_recorded_one(tmp_path):
+    path = tmp_path / "server.json"
+    forced = str(uuid.uuid4())
+
+    async def run_once(**kwargs):
+        server = GameServer(
+            port=0, persistence_mode=SaveFormat.JSON, persistence_path=path, **kwargs
+        )
+        await server.start()
+        try:
+            return server.instance_id
+        finally:
+            await server.stop()
+
+    recorded = asyncio.run(run_once())
+    assert recorded != forced
+    assert asyncio.run(run_once(instance_id=forced)) == forced
+    assert asyncio.run(run_once()) == forced
+
+
+def test_save_without_instance_id_gets_one_without_losing_data(tmp_path):
+    path = tmp_path / "old.json"
+
+    async def exercise():
+        old = GameServer(port=0, persistence_mode=SaveFormat.JSON, persistence_path=path)
+        await old.start()
+        await old.stop()
+        # Simulate a save file written by a version without instance IDs.
+        save = Save(path, SaveFormat.JSON)
+        config = save.load_server_config()
+        del config["instance_id"]
+        save.save_server_config(config)
+        save.flush()
+        users = {user.username for user in Save(path, SaveFormat.JSON).load(User)}
+
+        server = GameServer(port=0, persistence_mode=SaveFormat.JSON, persistence_path=path)
+        await server.start()
+        try:
+            recorded = Save(path, SaveFormat.JSON).load_server_config()["instance_id"]
+            assert recorded == server.instance_id
+            assert {u.username for u in Save(path, SaveFormat.JSON).load(User)} == users
+        finally:
+            await server.stop()
+        again = GameServer(port=0, persistence_mode=SaveFormat.JSON, persistence_path=path)
+        await again.start()
+        try:
+            assert again.instance_id == server.instance_id
+        finally:
+            await again.stop()
+
+    asyncio.run(exercise())

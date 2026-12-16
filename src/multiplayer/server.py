@@ -76,7 +76,7 @@ logger = logging.getLogger(__name__)
 # Protocol-wide constants. The major version is sent in every message, while
 # the revision and the optional features are announced by the server.
 PROTOCOL_VERSION = 2
-PROTOCOL_REVISION = "2.3"
+PROTOCOL_REVISION = "2.4"
 PROTOCOL_FEATURES: tuple[str, ...] = ("player_factory", "game_factory")
 SERVICE_NAME = "multiplayer_server"
 
@@ -480,6 +480,7 @@ class GameServer:
         persistence_path: Path | None = None,
         persistence_periodicity: int = DEFAULT_PERSISTENCE_PERIODICITY,
         garbage_collection_periodicity: int = DEFAULT_GC_PERIODICITY,
+        instance_id: str | None = None,
     ):
         """Initializes a new multiplayer game server.
 
@@ -504,9 +505,16 @@ class GameServer:
             garbage_collection_periodicity (int): Seconds between each
                 deletion of the players only associated with finished games,
                 or associated with no game and no longer reachable.
+            instance_id (str | None): Permanent identifier of the server
+                instance (a UUID). When ``None``, the identifier recorded in
+                the persistent data is reused, and a new one is generated only
+                when none exists yet. An explicit value takes precedence over
+                the recorded one, which lets an administrator keep the
+                identity of a server whose data have been moved.
 
         Raises:
-            ValueError: If the network or TLS configuration is inconsistent.
+            ValueError: If the network or TLS configuration is inconsistent, or
+                if ``instance_id`` is not a valid UUID.
         """
         if not isinstance(port, int) or not 0 <= port <= 65535:
             raise ValueError(f"Invalid TCP port: {port}")
@@ -528,6 +536,18 @@ class GameServer:
                 "TLS is enabled without self-signed certificate: both "
                 "tls_cert_path and tls_key_path must be provided."
             )
+
+        # Identity of the instance. It is stored with the persistent data, so
+        # that it survives restarts and the replacement of the software or of
+        # the container, as long as the data are kept.
+        self._instance_id_explicit: bool = instance_id is not None
+        if instance_id is not None:
+            normalized = self._normalize_instance_id(instance_id)
+            if normalized is None:
+                raise ValueError(f"Invalid instance ID: {instance_id!r}")
+            self._instance_id: str = normalized
+        else:
+            self._instance_id = str(uuid.uuid4())
 
         self.host: str = host
         self.port: int = port
@@ -612,6 +632,38 @@ class GameServer:
         self._start_time: float = 0.0
         self._actual_port: int = port
 
+    @staticmethod
+    def _normalize_instance_id(value: object) -> str | None:
+        """Normalizes an instance identifier.
+
+        Args:
+            value (object): The candidate identifier.
+
+        Returns:
+            str | None: The identifier as a lowercase canonical UUID string, or
+            ``None`` if ``value`` is not a valid UUID.
+        """
+        if not isinstance(value, str):
+            return None
+        try:
+            return str(uuid.UUID(value.strip()))
+        except ValueError:
+            return None
+
+    @property
+    def instance_id(self) -> str:
+        """The permanent identifier of this server instance.
+
+        The identifier is generated once, then stored with the persistent data
+        and reused at every start, so it stays the same when the server is
+        restarted or updated, even if its host, port or name change. A server
+        which never persists its data cannot keep it across restarts.
+
+        Returns:
+            str: The identifier, as a UUID string.
+        """
+        return self._instance_id
+
     @property
     def password_required(self) -> bool:
         """Indicates whether a server password is required to reach ``BASE``.
@@ -647,6 +699,7 @@ class GameServer:
             "service_port": self._actual_port,
             "unencrypted_port": self.unencrypted_port,
             "name": self.name,
+            "instance_id": self._instance_id,
             "use_tls": self.use_tls,
             "password_required": self.password_required,
         }
@@ -937,6 +990,9 @@ class GameServer:
             config = self._save.load_server_config()
             if isinstance(config.get("name"), str):
                 self.name = config["name"]
+            stored_id = self._normalize_instance_id(config.get("instance_id"))
+            if stored_id is not None and not self._instance_id_explicit:
+                self._instance_id = stored_id
             for field in (
                 "user_registration_enabled",
                 "orphan_games_allowed",
@@ -994,6 +1050,13 @@ class GameServer:
                     for game_id, username in creators.items()
                     if game_id in self._games and username in self._users
                 }
+            if stored_id != self._instance_id:
+                # Record the identity at once, without waiting for the next
+                # save, so that a crash cannot make the server lose it. The
+                # buffer holds the data just loaded: writing it back leaves
+                # them unchanged.
+                self._save.save_server_config({**config, "instance_id": self._instance_id})
+                self._save.flush()
         except MultiplayerError:
             logger.exception("Failed to load persistent data.")
 
@@ -1095,6 +1158,7 @@ class GameServer:
                     self._save.save(player)
             config: dict[str, Any] = {
                 "name": self.name,
+                "instance_id": self._instance_id,
                 "user_registration_enabled": self.user_registration_enabled,
                 "orphan_games_allowed": self.orphan_games_allowed,
                 "unauthenticated_game_creation_allowed": self.unauthenticated_game_creation_allowed,
@@ -1760,6 +1824,7 @@ class GameServer:
             "version": PROTOCOL_VERSION,
             "revision": PROTOCOL_REVISION,
             "features": list(PROTOCOL_FEATURES),
+            "instance_id": self._instance_id,
             "message": "Protocol information retrieved successfully",
         }
 
@@ -4458,6 +4523,7 @@ class GameServer:
             "success": True,
             "info": {
                 "name": self.name,
+                "instance_id": self._instance_id,
                 "uptime": uptime,
                 "connected_clients": len(self._sessions),
                 "use_tls": self.use_tls,

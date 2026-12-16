@@ -77,6 +77,13 @@ def build_parser() -> argparse.ArgumentParser:
         default=DEFAULT_GC_PERIODICITY,
         help=f"cleanup period in seconds of players only associated with finished games or no longer reachable (default: {DEFAULT_GC_PERIODICITY})",
     )
+    parser.add_argument(
+        "--instance-id",
+        help=(
+            "permanent identifier (UUID) of the server instance; by default it "
+            "is generated once and stored with the persistent data"
+        ),
+    )
     return parser
 
 
@@ -110,6 +117,7 @@ def create_server(args: argparse.Namespace) -> GameServer:
         persistence_path=args.persistence_path,
         persistence_periodicity=args.persistence_periodicity,
         garbage_collection_periodicity=args.garbage_collection_periodicity,
+        instance_id=args.instance_id,
     )
 
 

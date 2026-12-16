@@ -365,7 +365,7 @@ Save files produced before templates or game factories were introduced remain re
 ### GameServer
 `multiplayer.server.GameServer(host, port, unencrypted_port, password, name, use_tls, tls_self_signed, tls_domain, tls_cert_path, tls_key_path, discoverable, multicast_group, multicast_port, persistence_mode, persistence_path, persistence_periodicity, garbage_collection_periodicity)`
 
-Manages the server side of the multiplayer protocol (version 2, revision 2.3, features
+Manages the server side of the multiplayer protocol (version 2, revision 2.4, features
 `player_factory` and `game_factory`). It handles client connections, authentication, game
 state distribution, and holds registries of player and game factory templates
 (`FACTORY_TEMPLATE_*` requests with the `factory_type` field, persisted with the other
@@ -399,12 +399,14 @@ be deleted with `GAME_DELETE_PENDING` by the actors designated by
 | `persistence_path` | `Path \| None` | Path to the persistence file. | No | `None` |
 | `persistence_periodicity` | `int` | Seconds between cyclic persistence saves (0 to disable). | No | `0` |
 | `garbage_collection_periodicity` | `int` | Seconds between cleanups of players only associated with finished games or with no game and no longer reachable (players with no game are kept while attached to an open session or listed in a user's `players_id`). | No | `900` |
+| `instance_id` | `str \| None` | Permanent identifier (UUID) of the instance. By default, the one stored with the persistent data is reused, and a new one is generated only if none exists. An explicit value replaces the stored one. | No | `None` |
 
 **Attributes & Properties:**
 
 | Name | Type | Description | Settable |
 |------|------|-------------|----------|
 | `password_required` | `bool` | Indicates whether a server password is required. | No |
+| `instance_id` | `str` | Permanent identifier of the server instance, kept in the save file across restarts and updates. | No |
 | `persistence_enabled` | `bool` | Indicates whether persistence is active; admin-configurable via `SERVER_CONFIG_SET`. Enabling uses the startup format (JSON by default) and records the format and path in the save file. | No |
 | `persistence_on_change` | `bool` | When `True`, the persistent data is saved immediately after every change to a serialized object (admin-configurable via `SERVER_CONFIG_SET`, effective only when persistence is enabled). | Yes |
 | `finished_game_deletion_allowed` | `bool` | Whether finished games may be deleted with `GAME_DELETE` (`False` by default); admin-configurable via `SERVER_CONFIG_SET`. | Yes |
@@ -450,6 +452,7 @@ Client side for connecting to and communicating with a `GameServer`.
 | `session_user` | `User \| None` | The user associated with the current session. | No |
 | `server_revision` | `str \| None` | The protocol revision announced by the server (`"2.0"` if it does not support `PROTOCOL_INFO`, `None` while not connected). | No |
 | `server_features` | `tuple[str, ...]` | The optional protocol features offered by the server. | No |
+| `server_instance_id` | `str \| None` | The permanent identifier (UUID) of the server instance (`None` while not connected or if the server does not announce one). | No |
 
 **Methods:**
 

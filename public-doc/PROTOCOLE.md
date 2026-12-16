@@ -644,7 +644,7 @@ The following principles apply:
 The protocol distinguishes two notions:
 
 - **The major version**, transmitted in the `version` field of each message (currently `2`). It expresses the ability of two programs to communicate, and only changes in the event of a compatibility break.
-- **The revision**, of the form `major.minor` (currently `2.3`). It expresses the available features. It is not transmitted in each message, but announced by the server, in the discovery response (`revision` field of `DISCOVERY_RESPONSE`) and in the response to the `PROTOCOL_INFO` request.
+- **The revision**, of the form `major.minor` (currently `2.4`). It expresses the available features. It is not transmitted in each message, but announced by the server, in the discovery response (`revision` field of `DISCOVERY_RESPONSE`) and in the response to the `PROTOCOL_INFO` request.
 
 A minor revision can only add new message types, new optional fields or new error codes. It never modifies the behavior of existing messages for a client that does not use these additions. A client can thus communicate with a server of a lower or higher revision than its own, for all the features they have in common. Before using a feature introduced by a given revision, a client must check that the server announces a sufficient revision. A server that does not recognize a message type responds with the `UNKNOWN_TYPE` error code.
 
@@ -659,12 +659,15 @@ Each message introduced by a minor revision is flagged in its description by the
 
 | 2.2 | Deletion of finished games: `GAME_DELETE` request, `GAME_DELETED` notification, `finished_game_deletion_allowed` and `finished_game_deletion_authority` fields of `SERVER_CONFIG_GET_RESPONSE` and `SERVER_CONFIG_SET`, and associated error codes (`GAME_NOT_FINISHED`). |
 | 2.3 | Deletion of games which have not started yet: `GAME_DELETE_PENDING` request, `pending_game_deletion_allowed` and `pending_game_deletion_authority` fields of `SERVER_CONFIG_GET_RESPONSE` and `SERVER_CONFIG_SET`, and associated error codes (`GAME_NOT_PENDING`). `creator` field of the games of `GAME_LIST_RESPONSE`. The `USER_LIST_ALL` request, previously reserved to `ADMIN`, is now available from the `BASE` level. |
+| 2.4 | Permanent server identity: `instance_id` field of `DISCOVERY_RESPONSE`, of `PROTOCOL_INFO_RESPONSE` and of the `info` object of `SERVER_INFO_GET_RESPONSE`. |
 
 Compatibility between revisions 2.0 and 2.1: a revision 2.0 client keeps working with a revision 2.1 server. However, it can only join as a player a game that has a player factory (`GAME_JOIN`) if its player carries the values expected by the factory; otherwise, it receives one of the error codes `LACKING_OPTION`, `INVALID_OPTION_VALUE` or `OPTION_VALUE_ALREADY_GIVEN`, which it handles like any other error. A revision 2.1 client connected to a revision 2.0 server must not use the messages introduced by revision 2.1: the server would respond `UNKNOWN_TYPE`, and would ignore the new optional fields. A revision 2.1 client must only use the game factory messages and fields if the server announces the `game_factory` feature in its `features` list.
 
 A revision 2.1 client keeps working with a revision 2.2 server: the new settings are simply absent from the configuration, so finished-game deletion stays disabled for clients which do not use it. A revision 2.2 client must not send `GAME_DELETE` to a revision 2.1 or earlier server, which would answer `UNKNOWN_TYPE`.
 
 A revision 2.2 client keeps working with a revision 2.3 server: the new settings are simply absent from the configuration, so pending-game deletion stays disabled for clients which do not use it. A revision 2.3 client must not send `GAME_DELETE_PENDING` to a revision 2.2 or earlier server, which would answer `UNKNOWN_TYPE`.
+
+A revision 2.3 client keeps working with a revision 2.4 server: it simply ignores the `instance_id` fields. A revision 2.4 client must accept that a revision 2.3 or earlier server does not announce any `instance_id`: its absence means that the server cannot be identified permanently.
 
 ### General security
 
@@ -738,6 +741,7 @@ Message sent by a server in response to a valid discovery request.
   "service_port": 65432,
   "unencrypted_port": null,
   "name": "Local game server",
+  "instance_id": "0f8fad5b-d9cb-469f-a165-70867728950e",
   "use_tls": true,
   "password_required": false
 }
@@ -754,6 +758,7 @@ Message sent by a server in response to a valid discovery request.
 | `service_port` | `number` | Yes | Integer from `1` to `65535` | TCP port used by the service's primary or secure access point. |
 | `unencrypted_port` | `number\| null` | Yes | Integer from `1` to `65535`, or `null` | TCP port for unencrypted connections. `null` means it is not available. |
 | `name` | `string` | Yes | Any string | Readable server name. |
+| `instance_id` | `string` | No | UUID | Permanent identifier of the server instance (minimum revision: 2.4). See "Instance identifier" below. |
 | `use_tls` | `boolean` | Yes | `true` or `false` | Indicates whether TLS is enabled on the service's primary port. |
 | `password_required` | `boolean` | Yes | `true` or `false` | Indicates whether a password is required to log in. |
 
@@ -804,6 +809,7 @@ A revision 2.0 server does not know this request and responds with the `UNKNOWN_
     "version": 2,
     "revision": "2.1",
     "features": ["player_factory", "game_factory"],
+    "instance_id": "0f8fad5b-d9cb-469f-a165-70867728950e",
     "message": "Protocol information retrieved successfully"
   }
 }
@@ -824,7 +830,14 @@ A revision 2.0 server does not know this request and responds with the `UNKNOWN_
 | `payload.version` | `number` | Yes | Major protocol version (`2`). |
 | `payload.revision` | `string` | Yes | Protocol revision supported by the server, of the form `major.minor` (e.g. `"2.1"`). |
 | `payload.features` | `array` | Yes | List of the optional features available on the server (see below). Can be empty. |
+| `payload.instance_id` | `string` | No | Permanent identifier of the server instance, a UUID (minimum revision: 2.4). Available at the `OPEN` level, before any authentication. See "Instance identifier" below. |
 | `payload.message` | `string` | Yes | Information message. |
+
+#### Instance identifier
+
+The `instance_id` field identifies a server instance permanently, as opposed to its host, port or name, which can change. It is a UUID, generated the first time the server starts and then stored with the persistent data of the server (save file). It is therefore reused at every start, and it is preserved when the server software is updated or when its container is replaced, as long as the save file is kept (for example in a mounted volume). A server which does not persist its data cannot keep its identifier across restarts, which is consistent with the loss of its data. An administrator who moves the data to another installation, or who has lost them, can impose the identifier at startup (`instance_id` parameter of `GameServer`, `--instance-id` option of `scripts/run_server.py`). The identifier cannot be modified through the protocol.
+
+A client can use it to recognise a server it already knows, and to attach local data to that server whatever the address used to reach it. The identifier is not a secret and does not authenticate the server.
 
 #### Features
 
@@ -4147,6 +4160,7 @@ Requests detailed server status and configuration information.
     "success": true,
     "info": {
       "name": "Main Server",
+      "instance_id": "0f8fad5b-d9cb-469f-a165-70867728950e",
       "uptime": 3600.5,
       "connected_clients": 12,
       "use_tls": true,
@@ -4162,6 +4176,7 @@ Requests detailed server status and configuration information.
 | `payload.success` | `boolean` | Yes | `true` if the request was successful. |
 | `payload.info` | `object` | No | Object containing server information. |
 | `payload.info.name` | `string` | - | Server name. |
+| `payload.info.instance_id` | `string` | - | Permanent identifier of the server instance (minimum revision: 2.4). |
 | `payload.info.uptime` | `number` | - | Time since startup (seconds). |
 | `payload.info.connected_clients` | `number` | - | Number of connected clients. |
 | `payload.info.use_tls` | `boolean` | - | Indicates whether TLS is enabled. |

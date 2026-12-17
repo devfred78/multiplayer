@@ -49,3 +49,6 @@ Thumbs.db
 
 # --- PROJECT SPECIFICS --
 resources/
+
+# --- LOCAL DEPLOYMENT (never commit) ---
+scripts/nas_config.json

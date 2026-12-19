@@ -666,15 +666,19 @@ Compose automatically recreates the container when the image has changed.
 Data remains intact because `/volume1/docker/multiplayer/data` is mounted at
 `/app/data`.
 
-### 15.4 Automated update with the local helper script (Windows)
+### 15.4 Automated update with the local helper scripts
 
-The repository provides a local Windows script that automates the SSH update
-workflow described above (pull image, stop container, remove container, recreate
-it with the same settings while keeping mounted NAS data folders).
+The repository provides local scripts that automate the SSH update workflow
+described above (pull image, stop container, remove container, recreate it with
+the same settings while keeping mounted NAS data folders).
 
 Files:
 
 - `scripts/update_nas_server.bat` �?" Windows launcher (runs the Python script
+  through `uv`).
+- `scripts/update_nas_server_linux.sh` �?" Linux launcher (runs the Python script
+  through `uv`).
+- `scripts/update_nas_server_macos.sh` �?" macOS launcher (runs the Python script
   through `uv`).
 - `scripts/update_nas_server.py` �?" Python script that performs the SSH/Docker
   operations.
@@ -710,7 +714,7 @@ Files:
 
 #### Prerequisites
 
-- Windows with [`uv`](https://docs.astral.sh/uv/) available on `PATH`.
+- [`uv`](https://docs.astral.sh/uv/) available on `PATH`.
 - SSH access to the Synology NAS (see �� 3).
 - The NAS admin account must be able to run Docker commands with `sudo`.
 
@@ -718,16 +722,42 @@ Files:
 
 From the repository root (or any directory):
 
+Windows:
+
 ```bat
 scripts\update_nas_server.bat
 ```
 
+Linux:
+
+```bash
+./scripts/update_nas_server_linux.sh
+```
+
+macOS:
+
+```bash
+./scripts/update_nas_server_macos.sh
+```
+
 Useful options (forwarded to the Python script):
+
+```text
+--yes
+--config /path/to/nas_config.json
+--config /path/to/nas_config.json --yes
+```
+
+Examples:
 
 ```bat
 scripts\update_nas_server.bat --yes
 scripts\update_nas_server.bat --config C:\path\to\nas_config.json
-scripts\update_nas_server.bat --config C:\path\to\nas_config.json --yes
+```
+
+```bash
+./scripts/update_nas_server_linux.sh --yes
+./scripts/update_nas_server_macos.sh --config /path/to/nas_config.json --yes
 ```
 
 - `--config <path>`: use a specific private config file. Default:

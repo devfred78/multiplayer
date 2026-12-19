@@ -4855,6 +4855,7 @@ their role and the groups they administer.
 | `payload.users[].username` | `string` | - | User name. |
 | `payload.users[].role` | `string` | - | User role. |
 | `payload.users[].managed_groups` | `array` | - | List of UUIDs of administered groups. |
+| `payload.users[].email` | `string` | No | Email address. Included only for server administrators (`ADMIN`). |
 
 ---
 

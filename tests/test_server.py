@@ -1361,6 +1361,7 @@ def test_any_connected_client_can_list_all_accounts():
         user = _register_user(server, username)
         user.role = UserRole.GROUP_ADMIN
         user.groups_id.append("group-1")
+        user.email = "listed@example.org"
 
         guest, _ = _make_session(server, level=AccessLevel.BASE)
         listed = _dispatch(server, guest, "USER_LIST_ALL")
@@ -1373,6 +1374,12 @@ def test_any_connected_client_can_list_all_accounts():
                 "managed_groups": ["group-1"],
             }
         ]
+        group_admin, _ = _make_session(server, level=AccessLevel.GROUP_ADMIN)
+        assert _dispatch(server, group_admin, "USER_LIST_ALL")["payload"] == listed["payload"]
+
+        admin, _ = _make_session(server, level=AccessLevel.ADMIN)
+        accounts = _dispatch(server, admin, "USER_LIST_ALL")["payload"]["users"]
+        assert accounts == [{**listed["payload"]["users"][0], "email": user.email}]
     finally:
         User._existing_usernames.discard(username)
 

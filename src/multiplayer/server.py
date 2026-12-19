@@ -2334,11 +2334,13 @@ class GameServer:
         Returns:
             Tuple[str, Dict[str, Any]]: The response type and payload.
         """
+        is_admin = session.access_level >= AccessLevel.ADMIN
         users = [
             {
                 "username": user.username,
                 "role": user.role.name,
                 "managed_groups": list(user.groups_id),
+                **({"email": user.email} if is_admin else {}),
             }
             for user in self._users.values()
         ]

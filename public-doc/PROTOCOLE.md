@@ -1167,6 +1167,7 @@ Message sent by the server in response to a `SERVER_AUTH` or `USER_LOGIN` reques
 | `payload.success` | `boolean` | Yes | `true` if authentication was successful. |
 | `payload.access_level` | `string` | Yes | New level of access granted to the customer. |
 | `payload.username` | `string` | No | Name of the authenticated user (if successful `USER_LOGIN`). |
+| `payload.email` | `string` | No | Email address returned only after a successful `USER_LOGIN` when the user has provided one. |
 | `payload.role` | `string` | No | User role (if successful `USER_LOGIN`). |
 | `payload.players` | `array` | No | List of the user's active players attached to the session (if `USER_LOGIN` is successful; empty list if the user has no active player). |
 | `payload.players[].player_id` | `string` | - | Player UUID. |

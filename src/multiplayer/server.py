@@ -1908,6 +1908,7 @@ class GameServer:
             "success": True,
             "access_level": session.access_level.name,
             "username": user.username,
+            **({"email": user.email} if user.email else {}),
             "role": user.role.name,
             "players": [
                 {"player_id": player.ID, "name": player.name} for player in attached

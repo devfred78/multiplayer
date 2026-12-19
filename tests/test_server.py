@@ -501,25 +501,32 @@ def test_base_can_list_protected_group_games_with_password():
     assert admin_allowed["payload"]["success"] is True
 
 
-def test_user_login_grants_player_level():
+@pytest.mark.parametrize("email", ["", "login@example.com"])
+def test_user_login_grants_player_level(email):
     server = GameServer()
     # Register a user directly in the server registry.
-    user = User(username="login_user", password="pwd")
+    username = "login_with_email" if email else "login_user"
+    user = User(username=username, password="pwd", email=email)
     server._users[user.username] = user
 
     session, _ = _make_session(server)
     response = _dispatch(
-        server, session, "USER_LOGIN", {"username": "login_user", "password": "pwd"}
+        server, session, "USER_LOGIN", {"username": username, "password": "pwd"}
     )
     assert response["payload"]["success"] is True
     assert response["payload"]["access_level"] == "PLAYER"
+    if email:
+        assert response["payload"]["email"] == email
+    else:
+        assert "email" not in response["payload"]
     assert session.access_level == AccessLevel.PLAYER
 
     bad = _dispatch(
-        server, session, "USER_LOGIN", {"username": "login_user", "password": "bad"}
+        server, session, "USER_LOGIN", {"username": username, "password": "bad"}
     )
     # Already authenticated takes precedence over invalid credentials.
     assert bad["payload"]["success"] is False
+    assert "email" not in bad["payload"]
 
 
 def test_persistence_path_defaults():

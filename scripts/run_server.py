@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import sys
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
 # Make direct execution (``python scripts/run_server.py``) work from a clone.
@@ -26,6 +27,23 @@ from multiplayer.server import (
     DEFAULT_TLS_DOMAIN,
     GameServer,
 )
+
+
+def _get_multiplayer_version() -> str:
+    """Return the multiplayer library version."""
+    try:
+        return version("multiplayer")
+    except PackageNotFoundError:
+        pass
+
+    pyproject = ROOT / "pyproject.toml"
+    try:
+        for line in pyproject.read_text(encoding="utf-8").splitlines():
+            if line.startswith("version ="):
+                return line.split("=", 1)[1].strip().strip('"').strip("'")
+    except OSError:
+        pass
+    return "unknown"
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -127,6 +145,7 @@ async def run_server(server: GameServer) -> None:
     Args:
         server: The server to start and stop.
     """
+    print(f"multiplayer library version: {_get_multiplayer_version()}", flush=True)
     await server.start()
     server_name = f" '{server.name}'" if server.name else ""
     print(

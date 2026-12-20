@@ -148,17 +148,18 @@ async def run_server(server: GameServer) -> None:
 
 
 async def _display_client_count(server: GameServer) -> None:
-    """Display the current number of connected client sessions.
+    """Log the connected client session count when it changes.
 
     Args:
         server: The running server whose sessions are monitored.
     """
-    try:
-        while True:
-            print(f"\rConnected clients: {len(server._sessions)}", end="", flush=True)
-            await asyncio.sleep(0.25)
-    finally:
-        print("\r" + " " * 80 + "\r", end="", flush=True)
+    last_count: int | None = None
+    while True:
+        count = len(server._sessions)
+        if count != last_count:
+            print(f"Connected clients: {count}", flush=True)
+            last_count = count
+        await asyncio.sleep(0.25)
 
 
 def main() -> None:

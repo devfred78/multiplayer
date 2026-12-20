@@ -282,7 +282,7 @@ def get_container_networks(info: dict[str, Any]) -> list[str]:
     networks = (info.get("NetworkSettings") or {}).get("Networks") or {}
     if not isinstance(networks, dict):
         return []
-    return [str(name) for name in networks.keys()]
+    return [str(name) for name in networks]
 
 
 def ensure_network_exists(session: SSHSession, docker: str, network: str) -> bool:

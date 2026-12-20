@@ -49,6 +49,7 @@ except ImportError:  # pragma: no cover - optional local dependency
 DEFAULT_CONFIG = Path(__file__).with_name("nas_config.json")
 DEFAULT_CONTAINER_NAME = "multiplayer-server"
 DEFAULT_IMAGE = "ghcr.io/devfred78/multiplayer-server-amd64:latest"
+DEFAULT_NETWORKS = ("multiplayer-net",)
 
 
 def load_config(path: Path) -> dict[str, Any]:
@@ -269,12 +270,109 @@ def inspect_container(session: SSHSession, docker: str, container_id: str) -> di
     return data
 
 
+def get_container_networks(info: dict[str, Any]) -> list[str]:
+    """Return network names the container is connected to.
+
+    Args:
+        info: ``docker inspect`` result.
+
+    Returns:
+        List of network names.
+    """
+    networks = (info.get("NetworkSettings") or {}).get("Networks") or {}
+    if not isinstance(networks, dict):
+        return []
+    return [str(name) for name in networks.keys()]
+
+
+def ensure_network_exists(session: SSHSession, docker: str, network: str) -> bool:
+    """Create a Docker network if it does not already exist.
+
+    Args:
+        session: Active SSH session.
+        docker: Docker binary path.
+        network: Network name.
+
+    Returns:
+        True if the network was created, False if it already existed.
+    """
+    network = network.strip()
+    if not network:
+        return False
+    try:
+        session.run(f"{docker} network inspect {shlex.quote(network)}", sudo=True)
+        return False
+    except RuntimeError:
+        session.run(f"{docker} network create {shlex.quote(network)}", sudo=True)
+        return True
+
+
+def ensure_networks(
+    session: SSHSession,
+    docker: str,
+    container_ref: str,
+    required_networks: list[str],
+) -> tuple[list[str], list[str], list[str]]:
+    """Ensure a container is attached only to the required networks.
+
+    Missing required networks are created when absent, then connected.
+    Networks not in the required list are disconnected.
+
+    Args:
+        session: Active SSH session.
+        docker: Docker binary path.
+        container_ref: Container name or ID.
+        required_networks: Network names that must be attached.
+
+    Returns:
+        Tuple (created_networks, connected_networks, disconnected_networks).
+    """
+    required = [network.strip() for network in required_networks if network.strip()]
+    required_set = set(required)
+
+    created: list[str] = []
+    for network in required:
+        if ensure_network_exists(session, docker, network):
+            created.append(network)
+
+    info = inspect_container(session, docker, container_ref)
+    current = set(get_container_networks(info))
+
+    connected: list[str] = []
+    for network in required:
+        if network in current:
+            continue
+        session.run(
+            f"{docker} network connect {shlex.quote(network)} {shlex.quote(container_ref)}",
+            sudo=True,
+        )
+        connected.append(network)
+        current.add(network)
+
+    disconnected: list[str] = []
+    for network in sorted(current):
+        if network in required_set:
+            continue
+        session.run(
+            f"{docker} network disconnect {shlex.quote(network)} {shlex.quote(container_ref)}",
+            sudo=True,
+        )
+        disconnected.append(network)
+
+    return created, connected, disconnected
+
+
 def _shell_join(parts: list[str]) -> str:
     """Join a shell command in a readable/safe way."""
     return " ".join(shlex.quote(part) for part in parts)
 
 
-def build_run_command(info: dict[str, Any], *, image: str) -> str:
+def build_run_command(
+    info: dict[str, Any],
+    *,
+    image: str,
+    primary_network: str | None = None,
+) -> str:
     """Build the ``docker run`` command used to recreate the container.
 
     Data (bind mounts) stays on the NAS: existing container mounts are reused.
@@ -282,6 +380,8 @@ def build_run_command(info: dict[str, Any], *, image: str) -> str:
     Args:
         info: ``docker inspect`` result.
         image: Image to run.
+        primary_network: Network to attach at creation time. When provided, this
+            overrides the container's previous network mode.
 
     Returns:
         Docker run command (without sudo/docker binary prefix).
@@ -300,9 +400,12 @@ def build_run_command(info: dict[str, Any], *, image: str) -> str:
         else:
             args += ["--restart", restart]
 
-    network_mode = host_config.get("NetworkMode") or ""
-    if network_mode and network_mode not in ("default", "bridge"):
-        args += ["--network", network_mode]
+    if primary_network:
+        args += ["--network", primary_network]
+    else:
+        network_mode = host_config.get("NetworkMode") or ""
+        if network_mode and network_mode not in ("default", "bridge"):
+            args += ["--network", network_mode]
 
     # Mounts (binds / named volumes). Prefer HostConfig.Binds for fidelity,
     # then fall back to Mounts.
@@ -432,11 +535,21 @@ def main(argv: list[str] | None = None) -> int:
         ),
     )
     parser.add_argument(
+        "--networks",
+        default=",".join(DEFAULT_NETWORKS),
+        help=(
+            "Comma-separated Docker networks the container must be attached to "
+            "(container will be disconnected from other networks). "
+            f"Default: {','.join(DEFAULT_NETWORKS)}"
+        ),
+    )
+    parser.add_argument(
         "--yes",
         action="store_true",
         help="Do not ask for confirmation before applying the update.",
     )
     args = parser.parse_args(argv)
+    required_networks = [n.strip() for n in str(args.networks).split(",") if n.strip()]
 
     config = load_config(args.config)
     # The password may be empty in the file: prompt locally in that case.
@@ -473,35 +586,84 @@ def main(argv: list[str] | None = None) -> int:
             print("Error: no image specified.", file=sys.stderr)
             return 1
 
-        run_cmd = build_run_command(info, image=image)
+        primary_network = required_networks[0] if required_networks else None
+        run_cmd = build_run_command(info, image=image, primary_network=primary_network)
         print("\nUpdate plan:")
         print(f"  1. Pull image: {image}")
         print(f"  2. Stop container: {container['name'] or container['id']}")
         print("  3. Remove container (NAS-mounted volumes/folders are preserved)")
-        print(f"  4. Restart: {docker} {run_cmd}")
+        if required_networks:
+            print(
+                "  4. Ensure required networks exist (create if missing): "
+                + ", ".join(required_networks)
+            )
+            print(f"  5. Restart: {docker} {run_cmd}")
+            print(
+                "  6. Enforce networks (keep only these): "
+                + ", ".join(required_networks)
+            )
+        else:
+            print(f"  4. Restart: {docker} {run_cmd}")
         print("\nNote: data folders mounted on the NAS are not deleted.")
 
         if not confirm("\nProceed with the update?", assume_yes=args.yes):
             print("Cancelled.")
             return 0
 
-        print(f"\n[1/4] Pulling image {image} ...")
+        total_steps = 6 if required_networks else 4
+        print(f"\n[1/{total_steps}] Pulling image {image} ...")
         pull_out = session.run(f"{docker} pull {shlex.quote(image)}", sudo=True)
         if pull_out.strip():
             print(pull_out.strip())
 
         container_ref = container["name"] or container["id"]
-        print(f"[2/4] Stopping container {container_ref} ...")
+        print(f"[2/{total_steps}] Stopping container {container_ref} ...")
         session.run(f"{docker} stop {shlex.quote(container_ref)}", sudo=True, check=False)
 
-        print(f"[3/4] Removing container {container_ref} ...")
+        print(f"[3/{total_steps}] Removing container {container_ref} ...")
         session.run(f"{docker} rm {shlex.quote(container_ref)}", sudo=True)
 
-        print("[4/4] Starting the updated server ...")
+        target_ref = container_ref
+        if required_networks:
+            print(
+                f"[4/{total_steps}] Ensuring required networks exist: "
+                + ", ".join(required_networks)
+                + " ..."
+            )
+            created_networks: list[str] = []
+            for network in required_networks:
+                if ensure_network_exists(session, docker, network):
+                    created_networks.append(network)
+            if created_networks:
+                print(f"  Created networks: {', '.join(created_networks)}")
+            else:
+                print("  All required networks already exist.")
+
+            print(f"[5/{total_steps}] Starting the updated server ...")
+        else:
+            print(f"[4/{total_steps}] Starting the updated server ...")
+
         create_out = session.run(f"{docker} {run_cmd}", sudo=True)
         new_id = create_out.strip().splitlines()[-1] if create_out.strip() else ""
         if new_id:
             print(f"New container created: {new_id}")
+            target_ref = new_id
+
+        if required_networks:
+            print(
+                f"[6/{total_steps}] Enforcing networks (only): "
+                + ", ".join(required_networks)
+                + " ..."
+            )
+            _created, connected, disconnected = ensure_networks(
+                session, docker, target_ref, required_networks
+            )
+            if connected:
+                print(f"  Connected: {', '.join(connected)}")
+            if disconnected:
+                print(f"  Disconnected: {', '.join(disconnected)}")
+            if not (connected or disconnected):
+                print("  Networks already in the expected state.")
 
         # Quick status check.
         status = session.run(
@@ -514,6 +676,15 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Status: {status}")
         else:
             print("Warning: container started but not visible in `docker ps` (check logs).")
+
+        # Show attached networks for confirmation.
+        try:
+            final_info = inspect_container(session, docker, target_ref)
+            networks = get_container_networks(final_info)
+            if networks:
+                print(f"Networks: {', '.join(networks)}")
+        except RuntimeError:
+            pass
 
         print("\nUpdate completed.")
         return 0

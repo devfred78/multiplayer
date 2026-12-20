@@ -197,6 +197,7 @@ class GameClient:
         self.__server_revision: str | None = None
         self.__server_features: tuple[str, ...] = ()
         self.__server_instance_id: str | None = None
+        self.__server_library_version: str | None = None
 
     # ------------------------------------------------------------------ #
     # Read-only properties
@@ -234,6 +235,17 @@ class GameClient:
             announce one.
         """
         return self.__server_instance_id
+
+    @property
+    def server_library_version(self) -> str | None:
+        """The version of the multiplayer library used by the server.
+
+        Returns:
+            str | None: The library version string (for example ``"3.6.0"``),
+            or ``None`` while not connected or if the server does not announce
+            it.
+        """
+        return self.__server_library_version
 
     @property
     def tls_ca_path(self) -> Path | None:
@@ -472,6 +484,7 @@ class GameClient:
             raise
         revision = payload.get("revision")
         features = payload.get("features")
+        library_version = payload.get("library_version")
         if payload.get("success") is True and isinstance(revision, str):
             self.__server_revision = revision
             self.__server_instance_id = _clean_instance_id(payload.get("instance_id"))
@@ -479,11 +492,15 @@ class GameClient:
                 feature for feature in (features if isinstance(features, list) else [])
                 if isinstance(feature, str)
             )
+            self.__server_library_version = (
+                library_version if isinstance(library_version, str) and library_version else None
+            )
         else:
             # A revision 2.0 server does not know PROTOCOL_INFO (UNKNOWN_TYPE).
             self.__server_revision = BASE_REVISION
             self.__server_features = ()
             self.__server_instance_id = None
+            self.__server_library_version = None
 
     def _require_feature(self, feature: str) -> None:
         """Checks that the server offers a protocol feature.
@@ -521,6 +538,7 @@ class GameClient:
         self.__server_revision = None
         self.__server_features = ()
         self.__server_instance_id = None
+        self.__server_library_version = None
         sock = self.__socket
         self.__socket = None
         if sock is not None:

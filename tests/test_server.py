@@ -1522,6 +1522,8 @@ def test_protocol_info_is_available_at_open_level():
     assert response["payload"]["version"] == 2
     assert response["payload"]["revision"] == "2.4"
     assert response["payload"]["features"] == ["player_factory", "game_factory"]
+    assert isinstance(response["payload"]["library_version"], str)
+    assert response["payload"]["library_version"]
 
 
 def test_discovery_response_announces_the_revision():

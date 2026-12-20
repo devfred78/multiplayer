@@ -23,6 +23,8 @@ import time
 import uuid
 from contextlib import suppress
 from enum import IntEnum
+from importlib.metadata import PackageNotFoundError
+from importlib.metadata import version as _pkg_version
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -79,6 +81,25 @@ PROTOCOL_VERSION = 2
 PROTOCOL_REVISION = "2.4"
 PROTOCOL_FEATURES: tuple[str, ...] = ("player_factory", "game_factory")
 SERVICE_NAME = "multiplayer_server"
+
+
+def _get_library_version() -> str:
+    """Return the installed multiplayer library version."""
+    try:
+        return _pkg_version("multiplayer")
+    except PackageNotFoundError:
+        pass
+    pyproject = Path(__file__).resolve().parents[2] / "pyproject.toml"
+    try:
+        for line in pyproject.read_text(encoding="utf-8").splitlines():
+            if line.startswith("version ="):
+                return line.split("=", 1)[1].strip().strip('"').strip("'")
+    except OSError:
+        pass
+    return "unknown"
+
+
+LIBRARY_VERSION = _get_library_version()
 
 # Values taken by ``finished_game_deletion_authority``: once the deletion of
 # finished games is allowed, these levels designate the actors who may perform
@@ -1825,6 +1846,7 @@ class GameServer:
             "revision": PROTOCOL_REVISION,
             "features": list(PROTOCOL_FEATURES),
             "instance_id": self._instance_id,
+            "library_version": LIBRARY_VERSION,
             "message": "Protocol information retrieved successfully",
         }
 

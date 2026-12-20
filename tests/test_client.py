@@ -373,13 +373,17 @@ _COLOR_OPTION = {
 def test_connect_retrieves_the_protocol_revision(server):
     client = GameClient(host="127.0.0.1", port=server.port)
     assert client.server_revision is None and client.server_features == ()
+    assert client.server_library_version is None
     client.connect()
     try:
         assert client.server_revision == "2.4"
         assert client.server_features == ("player_factory", "game_factory")
+        assert isinstance(client.server_library_version, str)
+        assert client.server_library_version
     finally:
         client.disconnect()
     assert client.server_revision is None and client.server_features == ()
+    assert client.server_library_version is None
 
 
 def test_connect_retrieves_the_instance_id(server):

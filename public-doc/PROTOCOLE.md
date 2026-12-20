@@ -810,6 +810,7 @@ A revision 2.0 server does not know this request and responds with the `UNKNOWN_
     "revision": "2.1",
     "features": ["player_factory", "game_factory"],
     "instance_id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+    "library_version": "3.6.0",
     "message": "Protocol information retrieved successfully"
   }
 }
@@ -831,6 +832,7 @@ A revision 2.0 server does not know this request and responds with the `UNKNOWN_
 | `payload.revision` | `string` | Yes | Protocol revision supported by the server, of the form `major.minor` (e.g. `"2.1"`). |
 | `payload.features` | `array` | Yes | List of the optional features available on the server (see below). Can be empty. |
 | `payload.instance_id` | `string` | No | Permanent identifier of the server instance, a UUID (minimum revision: 2.4). Available at the `OPEN` level, before any authentication. See "Instance identifier" below. |
+| `payload.library_version` | `string` | No | Version of the `multiplayer` library used by the server (e.g. `"3.6.0"`). Optional field: it may be absent from responses produced by older servers. |
 | `payload.message` | `string` | Yes | Information message. |
 
 #### Instance identifier

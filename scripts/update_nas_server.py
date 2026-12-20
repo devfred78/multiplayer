@@ -12,6 +12,7 @@ Usage:
     python scripts/update_nas_server.py
     python scripts/update_nas_server.py --config path/to/nas_config.json
     python scripts/update_nas_server.py --yes
+    python scripts/update_nas_server.py --image ghcr.io/devfred78/multiplayer-server-amd64:latest
 
 The private config file (default: scripts/nas_config.json) must contain the
 fields: host, ssh_port, username, password.
@@ -46,6 +47,8 @@ except ImportError:  # pragma: no cover - optional local dependency
     sys.exit(2)
 
 DEFAULT_CONFIG = Path(__file__).with_name("nas_config.json")
+DEFAULT_CONTAINER_NAME = "multiplayer-server"
+DEFAULT_IMAGE = "ghcr.io/devfred78/multiplayer-server-amd64:latest"
 
 
 def load_config(path: Path) -> dict[str, Any]:
@@ -204,25 +207,35 @@ def _parse_json_output(raw: str, context: str) -> Any:
         raise RuntimeError(f"Invalid JSON for {context}: {exc}\n{text}") from exc
 
 
-def get_latest_container(session: SSHSession, docker: str) -> dict[str, str]:
-    """Get the most recently created Docker container on the NAS.
+def get_container(
+    session: SSHSession, docker: str, container_name: str
+) -> dict[str, str]:
+    """Get a Docker container by name on the NAS.
 
     Args:
         session: Active SSH session.
         docker: Docker binary path.
+        container_name: Expected container name.
 
     Returns:
         Dictionary with id, name, image, created_at.
+
+    Raises:
+        RuntimeError: If the container does not exist.
     """
     fmt = "{{.ID}}|{{.Names}}|{{.Image}}|{{.CreatedAt}}"
     raw = session.run(
-        f"{docker} ps -a --latest --format {shlex.quote(fmt)}",
+        f"{docker} ps -a --filter name={shlex.quote(f'^/{container_name}$')} "
+        f"--format {shlex.quote(fmt)}",
         sudo=True,
     ).strip()
     if not raw:
-        raise RuntimeError("No Docker container found on the NAS.")
-    # Take the first non-empty line.
-    line = next((l for l in raw.splitlines() if l.strip()), "")
+        raise RuntimeError(
+            f"Container '{container_name}' not found on the NAS. "
+            "Check the container name with: docker ps -a"
+        )
+    # Take the first non-empty line (exact name filter should return one match).
+    line = next((line for line in raw.splitlines() if line.strip()), "")
     parts = line.split("|", 3)
     if len(parts) < 4:
         raise RuntimeError(f"Unexpected container format: {line}")
@@ -403,6 +416,22 @@ def main(argv: list[str] | None = None) -> int:
         help=f"Path to the private config file (default: {DEFAULT_CONFIG})",
     )
     parser.add_argument(
+        "--container",
+        default=DEFAULT_CONTAINER_NAME,
+        help=(
+            "Name of the Docker container to update "
+            f"(default: {DEFAULT_CONTAINER_NAME})"
+        ),
+    )
+    parser.add_argument(
+        "--image",
+        default=DEFAULT_IMAGE,
+        help=(
+            "Docker image to pull and run "
+            f"(default: {DEFAULT_IMAGE})"
+        ),
+    )
+    parser.add_argument(
         "--yes",
         action="store_true",
         help="Do not ask for confirmation before applying the update.",
@@ -431,17 +460,17 @@ def main(argv: list[str] | None = None) -> int:
         docker = _docker_cmd(session)
         print(f"Docker detected: {docker}")
 
-        container = get_latest_container(session, docker)
-        print("Most recently created container (target):")
+        container = get_container(session, docker, args.container)
+        print(f"Target container: {args.container}")
         print(f"  ID:         {container['id']}")
         print(f"  Name:       {container['name']}")
         print(f"  Image:      {container['image']}")
         print(f"  Created at: {container['created_at']}")
 
         info = inspect_container(session, docker, container["id"])
-        image = container["image"] or str((info.get("Config") or {}).get("Image") or "")
+        image = args.image
         if not image:
-            print("Error: unable to determine the container image.", file=sys.stderr)
+            print("Error: no image specified.", file=sys.stderr)
             return 1
 
         run_cmd = build_run_command(info, image=image)
